@@ -7,7 +7,7 @@ import type { AlpacaPaper } from "../adapters/alpaca.js";
 import { loadState, runDay } from "./paper-trading.js";
 import { quoteTool } from "../tools/trading.js";
 import { bankInfo } from "./banks.js";
-import { Travel, whereIs, zoneEdge, leaveAt } from "./location.js";
+import { Travel, whereIs, zoneEdge, leaveAt, isOnlineLocation, distanceM } from "./location.js";
 import { blzFromIban, type FinTSProvider } from "../adapters/payment.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +18,10 @@ import type { HomeAssistant } from "../adapters/homeassistant.js";
 import type { ToolContext } from "../tools/context.js";
 import { mailTools } from "../tools/mail.js";
 import { runMiniAgent, parseJsonObject } from "./mini-agent.js";
-import { planCalendarReminders } from "./calendar-insights.js";
+import { planCalendarReminders, stillValid } from "./calendar-insights.js";
+import { tuningStores } from "./agent-tuning.js";
+import { Conversations } from "./conversations.js";
+import type { MasterAgent } from "../agents/master.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { ACTION_APPROVE, ACTION_REJECT } from "../agents/finance.js";
 import { ACTION_OK, ACTION_NO } from "./actions.js";
@@ -90,6 +93,8 @@ export class Routines {
   private lastIntradayReview = 0;
   private lastDbCheck = 0;
   dbWatch?: DbWatch;
+  master?: MasterAgent;
+  private convs?: Conversations;
   intraday?: IntradayEngine;
   alpaca?: AlpacaPaper;
   private lastDepartureCheck = 0;
@@ -142,6 +147,7 @@ export class Routines {
       void this.dbWatch.check().catch(() => undefined);
     }
     this.run("erinnerungen", () => this.reminders());
+    this.run("wecker", () => this.wakeups());
     this.run("orte", () => this.locationReminders());
     if (this.config.departure_alerts && Date.now() - this.lastDepartureCheck >= 5 * 60_000) {
       this.lastDepartureCheck = Date.now();
@@ -267,12 +273,57 @@ export class Routines {
     if (!data?.length) return;
     const users = await listUsers();
     for (const r of data) {
+      // Kalender-Erinnerungen nur, wenn es den Termin noch so gibt (gelöscht/verschoben → still verwerfen)
+      if (r.repeat === "none" && !(await stillValid(this.config, this.base.calendar, r.id, r.due_at))) {
+        await db().from("reminders").update({ done: true }).eq("id", r.id);
+        continue;
+      }
       const u = users.find((x) => x.id === r.user_id);
       if (u?.notify_service) await this.ha.notify(u.notify_service, "Erinnerung", r.message);
       const next = nextRun(new Date(r.due_at), r.repeat);
       // Bei verpassten Wiederholungen (z. B. nach Ausfall) bis in die Zukunft vorspulen.
       while (next && next.getTime() <= Date.now()) next.setTime(nextRun(next, r.repeat)!.getTime());
       await db().from("reminders").update(next ? { due_at: next.toISOString() } : { done: true }).eq("id", r.id);
+    }
+  }
+
+  // ── Selbst-Wecker: Agenten arbeiten zu einem geplanten Zeitpunkt von allein weiter ──
+  private async wakeups(): Promise<void> {
+    if (!this.master) return;
+    const { wakeups } = tuningStores(this.config.dataDir ?? "/data");
+    const due = wakeups.takeDue();
+    if (!due.length) return;
+    const users = await listUsers();
+    this.convs ??= new Conversations(this.config.dataDir ?? "/data");
+    for (const w of due) {
+      const u = users.find((x) => x.id === w.user_id);
+      if (!u) continue;
+      // Läuft gerade ein Gespräch, kurz warten (höchstens 10 Minuten)
+      for (let i = 0; i < 60 && this.master.isBusy(u.id); i++) await new Promise((r) => setTimeout(r, 10_000));
+      const planned = new Date(w.created).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" });
+      const prompt = `[Du hast dich selbst geweckt – geplant am ${planned} (Bereich: ${w.agent}).
+Auftrag: ${w.instruction}]
+Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das ${u.name} wissen, entscheiden oder freigeben sollte, schreib es als kurze, direkte Nachricht an ${u.name} – das beginnt ein neues Gespräch und schickt eine Mitteilung. Gibt es nichts Neues oder Relevantes, antworte ausschließlich mit: NICHTS`;
+      let conv: Awaited<ReturnType<Conversations["createFor"]>> | null = null;
+      try {
+        conv = await this.convs.createFor(u.id);
+        const c = conv;
+        const used: string[] = [w.agent];
+        const reply = (await this.master.chat(u, prompt, [], { id: null, save: (sid) => this.convs!.setSession(c, sid) }, { onAgent: (a) => used.push(a) })).trim();
+        if (!reply || /^nichts\.?$/i.test(reply)) {
+          await this.convs.remove(c.id, u.id);
+          log.info(`Wecker für ${u.name}: nichts zu melden`);
+          continue;
+        }
+        await this.convs.add(c, "ghost", reply);
+        void this.convs.autoTitle(c, this.config, used, true).catch(() => undefined);
+        const text = reply.replace(/[*_#`>]/g, "").replace(/\s+/g, " ");
+        await this.notifyUsers([u], "Hausgeist", text.length > 220 ? `${text.slice(0, 217)}…` : text);
+        await audit({ agent: "routine", action: "wakeup", level: 0, result: "gemeldet", detail: { label: w.agent, instruction: w.instruction.slice(0, 200) } });
+      } catch (e) {
+        log.warn(`Wecker für ${u.name} fehlgeschlagen`, e);
+        if (conv) await this.convs.remove(conv.id, u.id).catch(() => undefined);
+      }
     }
   }
 
@@ -312,31 +363,44 @@ export class Routines {
     const states = await this.ha.states();
     const now = new Date();
     const events = (await this.base.calendar.events(now.toISOString(), new Date(now.getTime() + 4 * 3600_000).toISOString()))
-      .filter((e) => !e.allDay && e.location && new Date(e.start) > now);
+      .filter((e) => !e.allDay && e.location && !isOnlineLocation(e.location) && new Date(e.start) > now);
     if (!events.length) return;
     const mode = this.config.travel_mode;
     for (const u of await this.adults()) {
-      const pos = whereIs(u, this.base.positions, states)?.pos;
-      if (!pos) continue;
+      // Nur ein frischer Standort zählt (sonst würde von einem alten Ort aus gerechnet)
+      const pos = whereIs(u, this.base.positions, states, 45 * 60_000)?.pos;
+      if (!pos) { log.debug(`Losfahren: kein aktueller Standort für ${u.name}`); continue; }
       for (const e of events) {
         const owner = this.base.calendar.ownerOf(e.calendar);
-        if (owner && owner !== "shared" && owner !== u.id) continue;
-        const key = `${u.id}|${e.calendar}|${e.title}|${e.start}`;
+        // Kalender gehören einer Person (Name, wie in der App gewählt) oder dem ganzen Haushalt
+        if (owner && owner !== "shared" && owner.toLowerCase() !== u.name.toLowerCase() && owner !== u.id) continue;
+        const key = `${u.id}|${e.uid ?? `${e.calendar}|${e.title}`}|${e.start}`;
         if (sent[key]) continue;
-        const dest = await this.travel.geocode(e.location!).catch(() => null);
-        if (!dest) continue;
-        const min = await this.travel.minutes(pos, dest, mode).catch(() => null);
-        if (min === null || min < 4) continue; // schon da oder nicht berechenbar
+        let dest = e.geo ?? null;
+        if (!dest) {
+          try { dest = await this.travel.geocode(e.location!); } catch (err) { log.warn(`Losfahren: ${err instanceof Error ? err.message : err}`); continue; }
+        }
+        if (!dest) { log.info(`Losfahren: Ort „${e.location!.split("\n")[0]}“ nicht gefunden`); sent[key] = Date.now(); continue; }
+        if (distanceM(pos, dest) < 400) continue; // schon da
+        let min: number | null = null;
+        try { min = await this.travel.minutes(pos, dest, mode); } catch (err) { log.warn(`Losfahren: ${err instanceof Error ? err.message : err}`); continue; }
+        if (min === null || min < 4) continue;
         const start = new Date(e.start);
         const at = leaveAt(start, min, this.config.departure_buffer_min, mode);
         // Kurz vor dem Losfahr-Zeitpunkt melden (Prüfung läuft alle 5 Minuten)
         if (now.getTime() < at.getTime() - 5 * 60_000) continue;
+        // Weit drüber: offenbar schon unterwegs oder bewusst später – nicht mehr stören
+        if (now.getTime() > at.getTime() + 20 * 60_000) { sent[key] = Date.now(); continue; }
         const time = start.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" });
+        const leave = at.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" });
         const how = { car: "Fahrt", bike: "mit dem Rad", foot: "zu Fuß" }[mode];
-        const late = now > at ? " – du bist schon etwas spät dran" : "";
-        await this.notifyUsers([u], `Zeit loszugehen: ${e.title}`, `${e.title} um ${time} in ${e.location!.split("\n")[0]}. Etwa ${min} Min. ${how}${late}.`);
+        const place = e.location!.split("\n")[0];
+        const body = now > at
+          ? `${e.title} um ${time} (${place}). ${min} Min. ${how} – eigentlich wärst du um ${leave} losgefahren, also jetzt direkt los.`
+          : `${e.title} um ${time} (${place}). ${min} Min. ${how} plus ${this.config.departure_buffer_min} Min. Puffer – los um ${leave}.`;
+        await this.notifyUsers([u], `Zeit loszufahren: ${e.title}`, body);
         sent[key] = Date.now();
-        log.info(`Losfahr-Hinweis für ${u.name}: ${e.title}`);
+        log.info(`Losfahr-Hinweis für ${u.name}: ${e.title} (${min} Min.)`);
       }
     }
     writeFileSync(file, JSON.stringify(sent));

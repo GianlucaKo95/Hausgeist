@@ -107,6 +107,7 @@ async function main() {
   const routines = new Routines(config, ha, base, fints);
   routines.intraday = intraday;
   routines.dbWatch = dbWatch;
+  routines.master = master;
   routines.alpaca = alpaca;
 
   ha.onNotificationAction((action, haUserId) => {

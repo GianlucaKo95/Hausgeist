@@ -3,7 +3,7 @@ import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { db } from "../core/db.js";
 import { ok, safe, findUser, requireAdult, type ToolContext } from "./context.js";
-import { whereIs, zones, normZone } from "../core/location.js";
+import { whereIs, zones, normZone, Travel, leaveAt, isOnlineLocation } from "../core/location.js";
 
 export function familyTools(ctx: ToolContext) {
   /** Wem gehört ein Kalender laut Konfiguration? "shared" = Familienkalender. */
@@ -17,7 +17,51 @@ export function familyTools(ctx: ToolContext) {
       throw new Error(`„${calendar}“ gehört ${owner ?? "jemand anderem"} – ändern oder löschen nur im eigenen oder gemeinsamen Kalender`);
   };
 
+  const travel = new Travel(ctx.config.dataDir ?? "/data");
+
   return [
+    tool("travel_time", "Fahrzeit und Strecke zu einem Ziel berechnen (OpenStreetMap, ohne Stau) – vom aktuellen Standort der Person oder von einer Startadresse. Mit arrive_by sagt es, wann man losfahren muss.", {
+      destination: z.string().describe("Adresse oder Ort, z. B. „Königstraße 1, Duisburg“ oder „Zoo Duisburg“"),
+      from: z.string().optional().describe("Startadresse; leer = aktueller Standort, sonst Zuhause"),
+      mode: z.enum(["car", "bike", "foot"]).optional().describe("Standard: Einstellung des Haushalts"),
+      arrive_by: z.string().optional().describe("ISO-Zeit, zu der man da sein will"),
+    }, safe(async (a) => {
+      const states = await ctx.ha.states();
+      let start: { lat: number; lon: number } | null = null;
+      let startText = "";
+      if (a.from) {
+        start = await travel.geocode(a.from);
+        startText = a.from;
+        if (!start) return ok(`Startadresse „${a.from}“ nicht gefunden – bitte genauer (Straße, Ort).`);
+      } else {
+        const where = whereIs(ctx.user, ctx.positions, states, 2 * 3_600_000);
+        start = where?.pos ?? null;
+        startText = where ? (normZone(where.zone) === "home" ? "zuhause" : "aktueller Standort") : "";
+        if (!start) {
+          const home = states.find((s) => s.entity_id === "zone.home");
+          if (home) { start = { lat: Number(home.attributes.latitude), lon: Number(home.attributes.longitude) }; startText = "zuhause"; }
+        }
+        if (!start) return ok("Kein Standort bekannt – bitte eine Startadresse nennen oder in der App den Standort freigeben.");
+      }
+      if (isOnlineLocation(a.destination)) return ok("Das ist ein Online-Termin – keine Fahrt nötig.");
+      const dest = await travel.geocode(a.destination);
+      if (!dest) return ok(`Ziel „${a.destination}“ nicht gefunden – bitte mit Straße und Ort.`);
+      const mode = a.mode ?? ctx.config.travel_mode;
+      const r = await travel.route(start, dest, mode);
+      if (!r) return ok("Keine Route gefunden.");
+      const out: Record<string, unknown> = {
+        von: startText, nach: a.destination, minuten: r.minutes, km: r.km,
+        verkehrsmittel: { car: "Auto", bike: "Fahrrad", foot: "zu Fuß" }[mode],
+        hinweis: mode === "car" ? "ohne aktuellen Verkehr; zur Rushhour eher 15–30 % mehr" : undefined,
+      };
+      if (a.arrive_by) {
+        const at = leaveAt(parseBerlin(a.arrive_by), r.minutes, ctx.config.departure_buffer_min, mode);
+        out.losfahren_um = berlinText(at);
+        out.puffer_min = ctx.config.departure_buffer_min;
+      }
+      return ok(out);
+    })),
+
     tool("list_places", "Orte (Zonen) aus Home Assistant, z. B. home, Arbeit, Schule – für Orts-Erinnerungen.", {}, safe(async () =>
       ok(zones(await ctx.ha.states())))),
 

@@ -50,6 +50,15 @@ export function blzFromIban(iban: string): string {
   return clean.slice(4, 12);
 }
 
+/** Innere Felder des Dialogs der FinTS-Bibliothek, die wir für den eigenen Dialogaufbau brauchen. */
+type DialogInternals = {
+  blz: string; name: string; pin: string; productId: string; systemId: string; dialogId: string; msgNo: number;
+  hktanVersion: number;
+  sync: () => Promise<unknown>;
+  init: () => Promise<{ dialogId: string }>;
+  send: (r: unknown) => Promise<{ dialogId: string }>;
+};
+
 type TanMethodLike = { name?: string; securityFunction?: string; decoupledMaxStatusRequests?: number };
 
 /** App-Freigabe vor allen anderen Verfahren, damit niemand eine TAN abtippen muss. */
@@ -70,7 +79,9 @@ function explain(e: unknown): string {
   if (e instanceof fints.AuthenticationError) return "Die Bank hat die Anmeldung abgelehnt (Produkt-ID oder Zugang prüfen).";
   if (e instanceof fints.DecoupledTanError) return "Die Freigabe in der Banking-App kam nicht rechtzeitig oder wurde abgelehnt.";
   const msg = e instanceof Error ? e.message : String(e);
-  if (/9078|9800|produkt|product/i.test(msg)) return `Die Bank lehnt die Produkt-ID ab: ${msg}`;
+  if (/9078|produkt.{0,20}(nicht|unbekannt|ungültig)|product.{0,20}(not|unknown|invalid)/i.test(msg)) return `Die Bank lehnt die Produkt-ID ab: ${msg}`;
+  if (/9391/.test(msg)) return `Die Bank kennt die Kundensystem-ID des Hausgeists nicht (9391). Bitte nach dem Update erneut testen. Originalmeldung: ${msg}`;
+  if (/9370/.test(msg)) return `Die Bank verlangt eine Freigabe, die nicht mitgeschickt wurde (9370). Bitte nach dem Update erneut testen und die Freigabe in der Banking-App bestätigen. Originalmeldung: ${msg}`;
   return msg;
 }
 
@@ -102,16 +113,35 @@ export class FinTSProvider implements PaymentProvider {
     class Client extends fints.PinTanClient {
       override createDialog(cfg?: Fints.DialogConfig) {
         const d = super.createDialog(cfg);
-        const patched = d as unknown as Record<"sync" | "init", () => Promise<unknown>>;
-        for (const fn of ["sync", "init"] as const) {
-          const orig = patched[fn].bind(d);
-          patched[fn] = async () => {
-            const r = await orig();
-            preferDecoupled(d.tanMethods as TanMethodLike[]);
-            state.tanMethods = d.tanMethods.map((m: TanMethodLike) => m.name ?? m.securityFunction ?? "?");
-            return r;
-          };
-        }
+        const dd = d as unknown as DialogInternals;
+        const origSync = dd.sync.bind(d);
+        dd.sync = async () => {
+          const r = await origSync();
+          preferDecoupled(d.tanMethods as TanMethodLike[]);
+          state.tanMethods = d.tanMethods.map((m: TanMethodLike) => m.name ?? m.securityFunction ?? "?");
+          return r;
+        };
+        // Eigener Dialogaufbau: die Bibliothek schickt hier die Kundensystem-ID „0“ statt der beim
+        // Synchronisieren erhaltenen (Sparkasse: 9391 „Kundensystem-ID ungültig“) und lässt beim
+        // HKTAN den Segmentbezug HKIDN weg (Volksbanken/apoBank: 9050/9370).
+        dd.init = async () => {
+          preferDecoupled(d.tanMethods as TanMethodLike[]);
+          const systemId = dd.systemId && dd.systemId !== "0" ? dd.systemId : "0";
+          const segments: unknown[] = [
+            new fints.HKIDN({ segNo: 3, blz: dd.blz, name: dd.name, systemId }),
+            new fints.HKVVB({ segNo: 4, productId: dd.productId, lang: 0 }),
+          ];
+          if (dd.hktanVersion >= 6) {
+            segments.push(new fints.HKTAN({ segNo: 5, version: dd.hktanVersion >= 7 ? 7 : 6, process: "4", segmentReference: "HKIDN" }));
+          }
+          const response = await dd.send(new fints.Request({
+            blz: dd.blz, name: dd.name, pin: dd.pin, systemId, dialogId: dd.dialogId, msgNo: dd.msgNo,
+            segments, tanMethods: d.tanMethods,
+          } as unknown as ConstructorParameters<typeof fints.Request>[0]));
+          dd.dialogId = response.dialogId;
+          state.tanMethods = d.tanMethods.map((m: TanMethodLike) => m.name ?? m.securityFunction ?? "?");
+          return response;
+        };
         return d;
       }
     }

@@ -1,3 +1,5 @@
+import { selfTools } from "../tools/self.js";
+import { tuningStores } from "../core/agent-tuning.js";
 import { intradayTools } from "../tools/intraday.js";
 import { tradingTools } from "../tools/trading.js";
 import { tvTools } from "../tools/tv.js";
@@ -50,6 +52,7 @@ const MINDSET = `So arbeitest du – wie ein sehr guter persönlicher Assistent,
   · Einkauf → fehlt etwas Wiederkehrendes? Gibt es ein Angebot? Ist es schon auf der Liste?
   · Reise/Ausflug → Wetter, Abfahrtszeit, was vorher zu erledigen ist (Heizung, Pflanzen, Licht)
   · Problem im Haus → Ursache eingrenzen, nicht nur Symptom melden
+- Muss später nachgehakt werden, plane es selbst mit schedule_wakeup (vollständiger Auftrag) – dann meldest du dich von allein.
 - Was du ohne Freigabe darfst (lesen, Einträge in eigene Listen, Erinnerungen, Entwürfe), tust du gleich mit. Was eine Freigabe braucht, legst du fertig vorbereitet zur Freigabe vor, statt nur zu fragen, ob du sollst.
 - Ehrlich mitdenken: Wenn ein Plan einen Haken hat (Terminkonflikt, zu knapp, zu teuer, Frist verpasst), sag es direkt und schlag eine bessere Lösung vor.
 - Antwort: zuerst das Ergebnis, dann was du zusätzlich erledigt hast, höchstens EIN konkreter nächster Vorschlag – kein Angebotskatalog („Soll ich A, B oder C?“), keine Floskeln, keine Nacherzählung deiner Schritte.`;
@@ -124,7 +127,8 @@ Unterscheide gemeinsame und persönliche Aufgaben. Prüfe vor neuen Terminen auf
 Erinnerungen zu einem Zeitpunkt („morgen um 8“, „jeden Montag“) legst du mit create_reminder an.
 Termine verschieben/ändern mit update_event, löschen mit delete_event (termin_id aus list_events; vor dem Löschen nachfragen, wenn unklar ist, welcher gemeint ist).
 Orte: Mit create_location_reminder erinnerst du beim Verlassen oder Erreichen eines Ortes (Zonen aus list_places). Den Standort gibt es nur für die anfragende Person selbst (my_location) – nie den von anderen nennen oder abfragen.
-Vor Terminen mit Ortsangabe meldet sich der Hausgeist automatisch, wann man losfahren muss (Fahrzeit vom aktuellen Standort).`,
+Vor Terminen mit Ortsangabe meldet sich der Hausgeist automatisch, wann man losfahren muss (Fahrzeit vom aktuellen Standort).
+Fahrzeiten berechnest du selbst mit travel_time (vom aktuellen Standort oder einer Adresse, mit arrive_by für die Losfahrzeit) – nie schätzen.`,
     server: "family",
   },
   business: {
@@ -224,15 +228,17 @@ Haushalt: ${(members ?? []).map((m) => `${m.name} (${m.role})`).join(", ")}.
 Gespeicherte Präferenzen: ${JSON.stringify(prefs ?? [])}
 ${memoryBlock(user.name, await loadMemories(user.id))}${await recentConversations(user.id)}
 
-${MINDSET}
+${MINDSET}${tuningStores(this.config.dataDir ?? "/data").tuning.promptFor("koordinator", user.id)}
 
 Deine Rolle als Koordinator:
-- Erkenne, was die Person eigentlich erreichen will, und welche Fachagenten dafür nötig sind – oft mehr als einer (Termin → family; Fahrzeit/Wetter → research; was mitbringen → shopping). Delegiere mit dem Agent-Werkzeug, parallel wo möglich. Gib jedem Agenten das Ziel und den Zusammenhang mit, nicht nur den Wortlaut.
+- Erkenne, was die Person eigentlich erreichen will, und welche Fachagenten dafür nötig sind – oft mehr als einer (Termin und Fahrzeit → family; Wetter → research; was mitbringen → shopping). Delegiere mit dem Agent-Werkzeug, parallel wo möglich. Gib jedem Agenten das Ziel und den Zusammenhang mit, nicht nur den Wortlaut.
 - Führe Fachaufgaben nicht selbst aus. Deine eigenen Werkzeuge: Gedächtnis, Notizen, Websuche.
 - Prüfe die Ergebnisse der Agenten kritisch: Fehlt etwas, widerspricht sich etwas, ergibt sich ein Folgeschritt? Dann noch einen Agenten beauftragen, statt die Lücke an die Person weiterzureichen.
 - Sag am Ende klar, was erledigt ist und was auf eine Freigabe wartet.
 - Zugangsdaten (Postfächer, Apple-ID/Kalender, Bankzugänge, Bring!) pflegt die Person selbst in der Hausgeist-App unter Einstellungen → Verwaltung. Verweise bei Anmeldefehlern genau dorthin – nie auf „Konfiguration“, Dienste oder Add-on-Einstellungen.
 - Speichere Präferenzen nur, wenn die Person sie ausdrücklich nennt.
+- Sagt die Person, wie du oder ein Fachagent künftig arbeiten soll („Finanzen soll …“, „antworte kürzer“, „frag mich bei … nicht mehr“), speichere das mit adjust_agent für den passenden Agenten und bestätige kurz. Zurücknehmen mit remove_agent_adjustment.
+- Was später nachgehakt oder erledigt werden muss (Antwort abwarten, Preis/Lieferung prüfen, vor einer Frist handeln, morgens etwas vorbereiten), planst du selbst mit schedule_wakeup – mit vollständigem Auftrag. Dann meldest du dich von selbst, statt die Person daran denken zu lassen.
 - Du hast ein Langzeitgedächtnis über alle Gespräche hinweg (siehe oben). Es wird nach jeder Antwort automatisch ergänzt. Nutze es selbstverständlich, ohne es ständig zu erwähnen. „Merk dir …“ → remember, „was weißt du über …“ → recall, „vergiss …“ → forget.
 - Kinder dürfen nur Familie, Einkaufsliste und Recherche nutzen.
 - Haushaltswissen (wo ist was, Passwörter für Gäste, Anleitungen) speicherst und findest du selbst mit den Notiz-Werkzeugen.
@@ -248,6 +254,10 @@ ${SAFETY}`;
    * session: Agent-Sitzung des Gesprächs (aus dem Verlauf) – id zum Fortsetzen, save speichert die neue.
    * Ohne session gilt die bisherige Sitzung je Person.
    */
+  isBusy(userId: string): boolean {
+    return this.busy.has(userId);
+  }
+
   async chat(user: AppUser, message: string, attachments: ChatAttachment[] = [], session?: ChatSession, opts: ChatOptions = {}): Promise<string> {
     if (this.busy.has(user.id)) return "Ich arbeite noch an deiner letzten Anfrage – einen Moment bitte.";
     this.busy.add(user.id);
@@ -280,11 +290,12 @@ ${SAFETY}`;
       business: as([...mailTools(ctx, "business", "business"), ...githubTools(ctx)]),
       research: as([...researchTools(ctx), viewUploadTool(ctx), reverseImageSearchTool(ctx), bookingTool(ctx)]),
       master: as([...memoryTools(ctx), ...noteTools(ctx)]),
+      selbst: as(selfTools(ctx)),
       ...(user.role === "admin" ? { it: as(itTools(ctx)) } : {}),
     };
     // Kinder bekommen die übrigen Werkzeuge gar nicht erst zu sehen.
     const toolsets = user.role === "child"
-      ? Object.fromEntries(Object.entries(all).filter(([k]) => childAllowed.has(k) || k === "master"))
+      ? Object.fromEntries(Object.entries(all).filter(([k]) => childAllowed.has(k) || k === "master" || k === "selbst"))
       : all;
 
     const mcpServers = Object.fromEntries(
@@ -292,14 +303,15 @@ ${SAFETY}`;
     );
     const names = (server: string) => toolsets[server].map((t) => `mcp__${server}__${t.name}`);
 
+    const { tuning } = tuningStores(this.config.dataDir ?? "/data");
     const agents: Record<string, AgentDefinition> = {};
     for (const [key, def] of Object.entries(SUBAGENTS)) {
       if (user.role === "child" && !childAllowed.has(key)) continue;
       if (!toolsets[def.server]) continue; // z. B. IT-Agent nur für den Admin
       agents[key] = {
         description: def.description,
-        prompt: `${def.prompt}\n\nDu arbeitest für ${user.name} (${user.role}). Aktuelle Zeit: ${nowBerlin()} (Europe/Berlin) – verlass dich darauf, nicht auf Zeiten aus früheren Nachrichten.\n\n${MINDSET}\nDein Ergebnis geht an den Koordinator: liefere das Ergebnis, was du zusätzlich erledigt hast und welche Folgeschritte du siehst (auch solche außerhalb deines Fachgebiets).\n\n${SAFETY}`,
-        tools: [...names(def.server), ...(def.extraTools ?? [])],
+        prompt: `${def.prompt}${tuning.promptFor(key, user.id)}\n\nDu arbeitest für ${user.name} (${user.role}). Aktuelle Zeit: ${nowBerlin()} (Europe/Berlin) – verlass dich darauf, nicht auf Zeiten aus früheren Nachrichten.\n\n${MINDSET}\nDein Ergebnis geht an den Koordinator: liefere das Ergebnis, was du zusätzlich erledigt hast und welche Folgeschritte du siehst (auch solche außerhalb deines Fachgebiets).\n\n${SAFETY}`,
+        tools: [...names(def.server), ...names("selbst"), ...(def.extraTools ?? [])],
         // Alles mit dem günstigen Modell – nur PC-Befehle (IT) mit dem großen, weil Fehler dort Schaden anrichten.
         // Rechnungen/Dokumente liest die Eingangsverarbeitung ohnehin mit dem großen Modell aus.
         model: def.model ?? (key === "it" ? this.config.model : this.config.light_model),

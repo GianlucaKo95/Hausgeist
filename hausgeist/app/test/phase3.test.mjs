@@ -84,3 +84,15 @@ test("APNs: Schlüssel einlesen und Token signieren", () => {
   const ok = verify("sha256", Buffer.from(`${h}.${c}`), { key: createPublicKey(privateKey), dsaEncoding: "ieee-p1363" }, Buffer.from(s, "base64url"));
   assert.equal(ok, true);
 });
+
+import { composeMessage, eventStart } from "../dist/core/calendar-insights.js";
+
+test("Erinnerungstext nimmt Tag und Uhrzeit aus dem Kalender", () => {
+  const ev = { title: "Meryems Geburtstagsfeier", start: "2026-12-04T14:30:00+01:00", allDay: false };
+  // am Montag, 30.11., 18 Uhr erinnert → „Am Freitag, 4.12.“, nicht „Morgen“
+  assert.match(composeMessage(ev, new Date("2026-11-30T17:00:00Z"), "Geschenk besorgen"), /^Am Freitag, 4\.12\. um 14:30 Uhr: Meryems Geburtstagsfeier – Geschenk besorgen$/);
+  assert.match(composeMessage(ev, new Date("2026-12-03T17:00:00Z"), "Geschenk besorgen"), /^Morgen um 14:30 Uhr/);
+  const bday = { title: "Basti Wilms Geburtstag", start: "2026-11-27", allDay: true };
+  assert.equal(composeMessage(bday, new Date("2026-11-26T17:00:00Z"), "Glückwünsche schicken"), "Morgen: Basti Wilms Geburtstag – Glückwünsche schicken");
+  assert.equal(eventStart(bday).toISOString(), "2026-11-26T23:00:00.000Z");
+});

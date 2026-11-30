@@ -13,6 +13,8 @@ export interface CalendarEvent {
   location: string | null;
   notes?: string | null;
   uid?: string;
+  /** Koordinaten des Ortes, falls der Kalender sie mitliefert (Apple: strukturierter Ort, sonst GEO). */
+  geo?: { lat: number; lon: number } | null;
   /** Serientermin (einzelne Vorkommen lassen sich hier nicht bearbeiten). */
   recurring?: boolean;
   /** Nur Apple-Kalender: Adresse des Kalenderobjekts – zum Ändern/Löschen. */
@@ -38,6 +40,7 @@ export function parseEvents(ical: string, calendar: string): CalendarEvent[] {
           location: cur.LOCATION ? unescape(cur.LOCATION.value) : null,
           notes: cur.DESCRIPTION ? unescape(cur.DESCRIPTION.value) : null,
           uid: cur.UID?.value,
+          geo: parseGeo(cur["X-APPLE-STRUCTURED-LOCATION"]?.value, cur.GEO?.value),
           recurring: Boolean(cur.RRULE || cur["RECURRENCE-ID"]),
         });
       }
@@ -50,6 +53,14 @@ export function parseEvents(ical: string, calendar: string): CalendarEvent[] {
     }
   }
   return events;
+}
+
+/** „geo:51.43,6.76“ (Apple) oder „51.43;6.76“ (GEO) → Koordinaten. */
+export function parseGeo(apple?: string, geo?: string): { lat: number; lon: number } | null {
+  const m = apple?.match(/geo:(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/) ?? geo?.match(/^(-?\d+(?:\.\d+)?)[;,](-?\d+(?:\.\d+)?)/);
+  if (!m) return null;
+  const lat = Number(m[1]), lon = Number(m[2]);
+  return Number.isFinite(lat) && Number.isFinite(lon) && !(lat === 0 && lon === 0) ? { lat, lon } : null;
 }
 
 function unescape(v: string): string {

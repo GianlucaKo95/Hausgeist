@@ -46,6 +46,13 @@ export class Conversations {
     return data as Conversation;
   }
 
+  /** Neues Gespräch, das der Hausgeist selbst beginnt (wird nicht zum „aktuellen“ Gespräch). */
+  async createFor(userId: string): Promise<Conversation> {
+    const { data, error } = await db().from("conversations").insert({ user_id: userId }).select("id, user_id, title, session_id, updated_at").single();
+    if (error) throw error;
+    return data as Conversation;
+  }
+
   startNew(userId: string): void {
     this.setCurrent(userId, null);
   }

@@ -48,36 +48,66 @@ export function zones(states: HaState[]): { name: string; entity_id: string }[] 
  * Adressen werden zwischengespeichert, damit die Dienste nur selten gefragt werden.
  */
 export class Travel {
-  private cache: Record<string, { lat: number; lon: number } | null>;
+  private cache: Record<string, { lat: number; lon: number } | null | { miss: number }>;
   private readonly cachePath: string;
 
   constructor(dataDir: string) {
     this.cachePath = join(dataDir, "geocode.json");
-    this.cache = existsSync(this.cachePath) ? JSON.parse(readFileSync(this.cachePath, "utf8")) : {};
+    try { this.cache = existsSync(this.cachePath) ? JSON.parse(readFileSync(this.cachePath, "utf8")) : {}; } catch { this.cache = {}; }
   }
 
+  /**
+   * Adresse → Koordinaten. Probiert die ganze Angabe und – bei Apple-Orten wie „Praxis Dr. X\nHauptstr. 1, Duisburg“ –
+   * nur die Adresszeilen. Fehlschläge (Dienst nicht erreichbar) werden nicht gemerkt, „nicht gefunden“ nur einen Tag.
+   */
   async geocode(address: string): Promise<{ lat: number; lon: number } | null> {
     const key = address.trim().toLowerCase();
-    if (key in this.cache) return this.cache[key];
-    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=de,at,ch,nl,be,it,fr&q=${encodeURIComponent(address.replace(/\n/g, ", "))}`;
-    const res = await fetch(url, { headers: { "User-Agent": "Hausgeist/1.0 (Home-Assistant-Add-on, privat)" }, signal: AbortSignal.timeout(10000) });
-    const list = res.ok ? (await res.json()) as { lat: string; lon: string }[] : [];
-    const hit = list[0] ? { lat: Number(list[0].lat), lon: Number(list[0].lon) } : null;
-    this.cache[key] = hit;
-    writeFileSync(this.cachePath, JSON.stringify(this.cache));
-    return hit;
+    const hit = this.cache[key];
+    if (hit && "lat" in hit) return hit;
+    if (hit && "miss" in hit && Date.now() - hit.miss < 86_400_000) return null;
+    const lines = address.split(/\n/).map((l) => l.trim()).filter(Boolean);
+    const tries = [...new Set([lines.join(", "), lines.slice(1).join(", "), lines[lines.length - 1]].filter((t) => t && t.length > 3))];
+    for (const q of tries) {
+      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=de,at,ch,nl,be,it,fr&q=${encodeURIComponent(q)}`;
+      const res = await fetch(url, { headers: { "User-Agent": "Hausgeist/1.0 (Home-Assistant-Add-on, privat)", "Accept-Language": "de" }, signal: AbortSignal.timeout(10000) });
+      if (!res.ok) throw new Error(`Ortssuche nicht erreichbar (${res.status})`);
+      const list = (await res.json()) as { lat: string; lon: string }[];
+      if (list[0]) {
+        const pos = { lat: Number(list[0].lat), lon: Number(list[0].lon) };
+        this.cache[key] = pos;
+        this.save();
+        return pos;
+      }
+      await new Promise((r) => setTimeout(r, 1100)); // Nominatim: höchstens eine Anfrage pro Sekunde
+    }
+    this.cache[key] = { miss: Date.now() };
+    this.save();
+    return null;
   }
 
-  /** Fahrzeit in Minuten (ohne Verkehr). */
-  async minutes(from: { lat: number; lon: number }, to: { lat: number; lon: number }, mode: "car" | "bike" | "foot"): Promise<number | null> {
+  private save(): void {
+    try { writeFileSync(this.cachePath, JSON.stringify(this.cache)); } catch { /* Cache ist optional */ }
+  }
+
+  /** Fahrzeit in Minuten (ohne Verkehr) und Strecke in km. */
+  async route(from: { lat: number; lon: number }, to: { lat: number; lon: number }, mode: "car" | "bike" | "foot"): Promise<{ minutes: number; km: number } | null> {
     const profile = { car: "routed-car/route/v1/driving", bike: "routed-bike/route/v1/bike", foot: "routed-foot/route/v1/foot" }[mode];
     const url = `https://routing.openstreetmap.de/${profile}/${from.lon},${from.lat};${to.lon},${to.lat}?overview=false`;
-    const res = await fetch(url, { headers: { "User-Agent": "Hausgeist/1.0" }, signal: AbortSignal.timeout(10000) });
-    if (!res.ok) return null;
-    const body = (await res.json()) as { routes?: { duration: number }[] };
-    const s = body.routes?.[0]?.duration;
-    return s === undefined ? null : Math.round(s / 60);
+    const res = await fetch(url, { headers: { "User-Agent": "Hausgeist/1.0" }, signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error(`Routenplaner nicht erreichbar (${res.status})`);
+    const body = (await res.json()) as { routes?: { duration: number; distance: number }[] };
+    const r = body.routes?.[0];
+    return r ? { minutes: Math.round(r.duration / 60), km: Math.round(r.distance / 100) / 10 } : null;
   }
+
+  async minutes(from: { lat: number; lon: number }, to: { lat: number; lon: number }, mode: "car" | "bike" | "foot"): Promise<number | null> {
+    return (await this.route(from, to, mode))?.minutes ?? null;
+  }
+}
+
+/** Online-Termine haben keinen Weg. */
+export function isOnlineLocation(location: string): boolean {
+  return /https?:\/\/|teams|zoom|webex|google meet|meet\.google|online|telefon|anruf|videocall|skype/i.test(location);
 }
 
 /** Wann muss man los? Fahrzeit plus Puffer, bei Auto 15 % Verkehrszuschlag. */
@@ -152,10 +182,17 @@ export class Positions {
 }
 
 /** Aktuelle Zone/Position: zuerst aus der Hausgeist-App, sonst aus Home Assistant. */
-export function whereIs(user: AppUser, positions: Positions, states: HaState[]): { zone: string; pos: { lat: number; lon: number } | null; source: "app" | "ha" } | null {
-  const app = positions.get(user.id);
-  if (app) return { zone: app.zone, pos: app.lat !== undefined && app.lon !== undefined ? { lat: app.lat, lon: app.lon } : null, source: "app" };
+export function whereIs(user: AppUser, positions: Positions, states: HaState[], maxAgeMs?: number): { zone: string; pos: { lat: number; lon: number } | null; source: "app" | "ha" } | null {
+  const app = positions.get(user.id, maxAgeMs);
   const person = personFor(user, states);
+  const zonePos = (zone: string) => {
+    const p = places(states).find((x) => normZone(x.name) === normZone(zone));
+    return p ? { lat: p.lat, lon: p.lon } : null;
+  };
+  if (app) {
+    const pos = app.lat !== undefined && app.lon !== undefined ? { lat: app.lat, lon: app.lon } : zonePos(app.zone) ?? positionOf(person, states);
+    return { zone: app.zone, pos, source: "app" };
+  }
   if (!person) return null;
-  return { zone: person.state, pos: positionOf(person, states), source: "ha" };
+  return { zone: person.state, pos: positionOf(person, states) ?? zonePos(person.state), source: "ha" };
 }
