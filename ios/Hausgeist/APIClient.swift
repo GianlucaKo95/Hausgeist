@@ -252,6 +252,8 @@ struct APIClient {
         }
         var req = URLRequest(url: url)
         req.httpMethod = method
+        // Aktionen dürfen lange dauern (z. B. Freigabe in der Banking-App abwarten)
+        if method != "GET" { req.timeoutInterval = 660 }
         req.setValue("Bearer \(try await auth.validAccessToken())", forHTTPHeaderField: "Authorization")
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")

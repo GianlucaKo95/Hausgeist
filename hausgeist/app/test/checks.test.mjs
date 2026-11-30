@@ -80,3 +80,12 @@ test("Autofenster sind sicherheitsrelevant, Scheibenheizung nicht", () => {
   assert.equal(isSensitiveTarget("switch", "switch.mg5_rear_window_defroster_heating"), false);
   assert.equal(isSensitiveTarget("lock", "lock.mg5_doors_lock"), true);
 });
+
+import { fixDecoupledTiming } from "../dist/adapters/payment.js";
+test("App-Freigabe: Wartezeiten der Bank in Sekunden werden zu Millisekunden, mindestens 5 Minuten", () => {
+  const m = [{ name: "pushTAN", decoupledMaxStatusRequests: 10, decoupledWaitBeforeFirstStatusRequest: 2, decoupledWaitBetweenStatusRequests: 2 }];
+  fixDecoupledTiming(m);
+  assert.equal(m[0].decoupledWaitBeforeFirstStatusRequest, 3000);
+  assert.equal(m[0].decoupledWaitBetweenStatusRequests, 2000);
+  assert.equal(m[0].decoupledMaxStatusRequests, 150);
+});

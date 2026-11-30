@@ -105,6 +105,15 @@ struct CalendarsAdminView: View {
             calendars = s.calendars; feeds = s.calendar_feeds; haCalendars = s.ha_calendars
             people = (try? await api.people()) ?? []
             haCalendarEntities = ((try? await api.haEntities()) ?? []).filter { $0.domain == "calendar" }
+            // Kalenderliste direkt mit iCloud abgleichen: neue dazu, gelöschte raus
+            if passwordSet, let names = try? await api.testICloud(user: icloudUser, password: "") {
+                let fresh = names.map { n in calendars.first { $0.name == n } ?? CalendarOwner(name: n, owner: "shared") }
+                if fresh.map(\.name) != calendars.map(\.name) {
+                    calendars = fresh
+                    try? await api.saveSettings(SettingsPatch(calendars: fresh))
+                    info = "Kalenderliste mit iCloud abgeglichen (\(fresh.count) Kalender)"
+                }
+            }
         } catch { self.error = error.localizedDescription }
     }
 

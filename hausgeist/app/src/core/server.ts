@@ -471,6 +471,6 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
       json(res, 500, { error: e instanceof Error ? e.message : "Fehler" });
     }
   });
-  server.requestTimeout = 10 * 60_000;
+  server.requestTimeout = 12 * 60_000; // Freigabe in der Banking-App darf bis zu 10 Minuten dauern
   server.listen(8099, () => log.info("API auf Port 8099"));
 }

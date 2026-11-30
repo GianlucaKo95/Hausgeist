@@ -59,7 +59,27 @@ type DialogInternals = {
   send: (r: unknown) => Promise<{ dialogId: string }>;
 };
 
-type TanMethodLike = { name?: string; securityFunction?: string; decoupledMaxStatusRequests?: number };
+type TanMethodLike = {
+  name?: string; securityFunction?: string; decoupledMaxStatusRequests?: number;
+  decoupledWaitBeforeFirstStatusRequest?: number; decoupledWaitBetweenStatusRequests?: number;
+};
+
+/**
+ * Die Bank nennt die Wartezeiten der App-Freigabe in Sekunden, die Bibliothek wartet aber Millisekunden –
+ * dadurch war die Wartezeit nach wenigen Millisekunden „abgelaufen“. Hier in Millisekunden umrechnen und
+ * so viele Abfragen erlauben, dass mindestens 5 Minuten Zeit zum Freigeben bleiben.
+ */
+export function fixDecoupledTiming(methods: TanMethodLike[]): void {
+  for (const m of methods) {
+    if (m.decoupledMaxStatusRequests === undefined && m.decoupledWaitBetweenStatusRequests === undefined) continue;
+    const first = m.decoupledWaitBeforeFirstStatusRequest ?? 5;
+    const between = m.decoupledWaitBetweenStatusRequests ?? 3;
+    m.decoupledWaitBeforeFirstStatusRequest = Math.max(first < 1000 ? first * 1000 : first, 3000);
+    m.decoupledWaitBetweenStatusRequests = Math.max(between < 1000 ? between * 1000 : between, 2000);
+    const needed = Math.ceil(5 * 60_000 / m.decoupledWaitBetweenStatusRequests);
+    m.decoupledMaxStatusRequests = Math.max(m.decoupledMaxStatusRequests ?? needed, needed);
+  }
+}
 
 /** App-Freigabe vor allen anderen Verfahren, damit niemand eine TAN abtippen muss. */
 export function preferDecoupled<T extends TanMethodLike>(methods: T[]): T[] {
@@ -117,6 +137,7 @@ export class FinTSProvider implements PaymentProvider {
         const origSync = dd.sync.bind(d);
         dd.sync = async () => {
           const r = await origSync();
+          fixDecoupledTiming(d.tanMethods as TanMethodLike[]);
           preferDecoupled(d.tanMethods as TanMethodLike[]);
           state.tanMethods = d.tanMethods.map((m: TanMethodLike) => m.name ?? m.securityFunction ?? "?");
           return r;
@@ -153,7 +174,7 @@ export class FinTSProvider implements PaymentProvider {
       productId,
       timeout: 60_000,
       // bis zu ~5 Minuten auf die Freigabe in der Banking-App warten
-      decoupledTanConfig: { maxStatusRequests: 100, waitBeforeFirstStatusRequest: 3000, waitBetweenStatusRequests: 3000 },
+      decoupledTanConfig: { maxStatusRequests: 100, waitBeforeFirstStatusRequest: 5000, waitBetweenStatusRequests: 3000, totalTimeout: 10 * 60_000 },
     });
     return { client, state };
   }

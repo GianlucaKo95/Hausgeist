@@ -86,6 +86,7 @@ function toIcal(iso: string): string {
 export class AppleCalendar {
   private client: DAVClient | null = null;
   private calendars: DAVCalendar[] = [];
+  private calendarsAt = 0;
 
   constructor(private readonly config: Config) {}
 
@@ -97,10 +98,22 @@ export class AppleCalendar {
   reset(): void {
     this.client = null;
     this.calendars = [];
+    this.calendarsAt = 0;
   }
 
-  private async connect(): Promise<DAVClient> {
-    if (this.client) return this.client;
+  /** Nur Terminkalender (keine Erinnerungslisten), frisch von iCloud. */
+  private async loadCalendars(client: DAVClient): Promise<void> {
+    const all = await client.fetchCalendars();
+    this.calendars = all.filter((c) => !c.components?.length || c.components.includes("VEVENT"));
+    this.calendarsAt = Date.now();
+  }
+
+  /** maxAgeMs: wie alt die Kalenderliste höchstens sein darf (neue/gelöschte Kalender in iCloud). */
+  private async connect(maxAgeMs = 10 * 60_000): Promise<DAVClient> {
+    if (this.client) {
+      if (Date.now() - this.calendarsAt > maxAgeMs) await this.loadCalendars(this.client).catch(() => undefined);
+      return this.client;
+    }
     const client = new DAVClient({
       serverUrl: "https://caldav.icloud.com",
       credentials: { username: this.config.icloud_user.trim(), password: this.config.icloud_app_password.replace(/\s+/g, "") },
@@ -112,7 +125,7 @@ export class AppleCalendar {
     }
     try {
       await client.login();
-      this.calendars = await client.fetchCalendars();
+      await this.loadCalendars(client);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (/401|unauthori/i.test(msg)) {
@@ -125,7 +138,7 @@ export class AppleCalendar {
   }
 
   async listCalendars(): Promise<string[]> {
-    await this.connect();
+    await this.connect(30_000);
     return this.calendars.map((c) => String(c.displayName ?? c.url));
   }
 
