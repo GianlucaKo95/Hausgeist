@@ -1,3 +1,4 @@
+import { listUsers } from "./core/db.js";
 import { createServer, type Server } from "node:http";
 import { DbWatch } from "./core/db-watch.js";
 import { AlpacaPaper } from "./adapters/alpaca.js";
@@ -106,8 +107,15 @@ async function main() {
   const master = new MasterAgent(config, base);
   const routines = new Routines(config, ha, base, fints);
   routines.intraday = intraday;
+  // Fehler der Intraday-Engine sofort melden statt still weiterzulaufen
+  intraday.onError = (msg) => {
+    void listUsers().then((users) => {
+      for (const u of users.filter((x) => x.role === "admin" && x.notify_service)) void ha.notify(u.notify_service!, "Intraday-Engine handelt nicht", msg.slice(0, 300));
+    }).catch(() => undefined);
+  };
   routines.dbWatch = dbWatch;
   routines.master = master;
+  routines.apns = apns;
   routines.alpaca = alpaca;
 
   ha.onNotificationAction((action, haUserId) => {

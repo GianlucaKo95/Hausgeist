@@ -10,6 +10,8 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
 
     private let manager = CLLocationManager()
     private var lastSent: Date = .distantPast
+    /// Wartet auf eine einzelne, frische Ortung (stille Mitteilung vom Hausgeist)
+    private var pendingFix: CheckedContinuation<CLLocation?, Never>?
 
     var isEnabled: Bool { UserDefaults.standard.bool(forKey: Self.enabledKey) }
     var authorization: CLAuthorizationStatus { manager.authorizationStatus }
@@ -64,7 +66,32 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let loc = locations.last else { return }
-        Task { @MainActor in await self.send(loc) }
+        Task { @MainActor in
+            if let waiting = self.pendingFix {
+                self.pendingFix = nil
+                waiting.resume(returning: loc)
+                return
+            }
+            await self.send(loc)
+        }
+    }
+
+    /// Einmal genau orten und sofort an den Hausgeist schicken (höchstens ~20 Sekunden).
+    func reportNow() async -> Bool {
+        guard isEnabled, AppConfig.serverURL != nil, manager.authorizationStatus == .authorizedAlways else { return false }
+        if let waiting = pendingFix { pendingFix = nil; waiting.resume(returning: nil) }
+        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        let loc: CLLocation? = await withCheckedContinuation { cont in
+            pendingFix = cont
+            manager.requestLocation()
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                if let waiting = self.pendingFix { self.pendingFix = nil; waiting.resume(returning: nil) }
+            }
+        }
+        guard let loc else { return false }
+        await send(loc, force: true)
+        return true
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
@@ -75,12 +102,16 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         Task { @MainActor in await self.sendZone(region.identifier, event: "leave") }
     }
 
-    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        Task { @MainActor in
+            if let waiting = self.pendingFix { self.pendingFix = nil; waiting.resume(returning: nil) }
+        }
+    }
 
     // MARK: Senden (auch im Hintergrund)
 
-    private func send(_ loc: CLLocation) async {
-        guard isEnabled, AppConfig.serverURL != nil, Date().timeIntervalSince(lastSent) > 60 else { return }
+    private func send(_ loc: CLLocation, force: Bool = false) async {
+        guard isEnabled, AppConfig.serverURL != nil, force || Date().timeIntervalSince(lastSent) > 60 else { return }
         lastSent = Date()
         let bg = UIApplication.shared.beginBackgroundTask(withName: "Hausgeist-Standort")
         defer { UIApplication.shared.endBackgroundTask(bg) }

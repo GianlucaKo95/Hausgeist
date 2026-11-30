@@ -71,15 +71,15 @@ export class ApnsClient {
     return s;
   }
 
-  private send(deviceToken: string, env: string, payload: unknown, collapseId?: string): Promise<{ status: number; reason?: string }> {
+  private send(deviceToken: string, env: string, payload: unknown, collapseId?: string, background = false): Promise<{ status: number; reason?: string }> {
     return new Promise((resolve) => {
       const req = this.session(env).request({
         ":method": "POST",
         ":path": `/3/device/${deviceToken}`,
         authorization: `bearer ${this.token()}`,
         "apns-topic": this.config.apns_bundle_id,
-        "apns-push-type": "alert",
-        "apns-priority": "10",
+        "apns-push-type": background ? "background" : "alert",
+        "apns-priority": background ? "5" : "10",
         ...(collapseId ? { "apns-collapse-id": collapseId.slice(0, 64) } : {}),
       });
       let status = 0;
@@ -138,5 +138,22 @@ export class ApnsClient {
       }
     }
     return delivered;
+  }
+
+  /**
+   * Stille Mitteilung: weckt die App kurz im Hintergrund, damit sie ihren aktuellen Standort schickt
+   * (z. B. kurz bevor ein Losfahr-Hinweis fällig wird). iOS stellt solche Mitteilungen gedrosselt zu.
+   */
+  async requestLocation(userId: string): Promise<boolean> {
+    if (!this.enabled) return false;
+    const devices = this.tokenCache.get(userId)
+      ?? ((await db().from("push_devices").select("token, environment").eq("user_id", userId)).data as { token: string; environment: string }[] | null);
+    if (!devices?.length) return false;
+    let ok = false;
+    for (const d of devices) {
+      const r = await this.send(d.token, d.environment, { aps: { "content-available": 1 }, hg: "location" }, undefined, true);
+      if (r.status === 200) ok = true;
+    }
+    return ok;
   }
 }

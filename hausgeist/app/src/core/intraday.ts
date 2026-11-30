@@ -227,7 +227,20 @@ export class IntradayEngine {
 
   constructor(private alpaca: AlpacaPaper) {}
 
-  status() { return { aktiv: this.enabled, tag: this.state.day, trades_heute: this.state.trades, gestoppt: this.state.halted, positionen: Object.keys(this.state.held) }; }
+  /** Diagnose: wann zuletzt gelaufen, letzter Fehler, warum (noch) nicht eingestiegen wurde. */
+  private diag = { lastTick: null as string | null, lastRun: null as string | null, lastError: null as { at: string; msg: string } | null, skipped: null as string | null,
+    day: "", candles: 0, conditions: [] as number[], allMet: 0, blocked: {} as Record<string, number> };
+  /** Wird bei einem neuen Fehler aufgerufen (Scheduler meldet ihn dem Admin, höchstens einmal am Tag je Fehlertext). */
+  onError?: (msg: string) => void;
+
+  status() {
+    const d = this.diag;
+    return {
+      aktiv: this.enabled, tag: this.state.day, trades_heute: this.state.trades, gestoppt: this.state.halted, positionen: Object.keys(this.state.held),
+      letzter_lauf: d.lastRun, letzte_pruefung: d.lastTick, uebersprungen_weil: d.skipped, letzter_fehler: d.lastError,
+      heute_geprueft: d.day ? { kerzen: d.candles, je_einstiegsbedingung_erfuellt: d.conditions, alle_erfuellt: d.allMet, blockiert: d.blocked } : null,
+    };
+  }
 
   private cache: Record<string, Bar[]> = {};
   private cacheFrom = 0;
@@ -258,20 +271,36 @@ export class IntradayEngine {
 
   /** Einmal pro Minute aus dem Scheduler. */
   async tick(): Promise<void> {
-    if (!this.enabled || this.busy || !this.alpaca.enabled) return;
+    this.diag.lastTick = new Date().toISOString();
+    if (!this.enabled) { this.diag.skipped = "Engine per Chat angehalten"; return; }
+    if (!this.alpaca.enabled) { this.diag.skipped = "Alpaca-Schlüssel fehlen"; return; }
+    if (this.busy) return;
     this.busy = true;
-    try { await this.step(); } finally { this.busy = false; }
+    try {
+      await this.step();
+      this.diag.lastError = null;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      const isNew = this.diag.lastError?.msg !== msg;
+      this.diag.lastError = { at: new Date().toISOString(), msg };
+      log.error(`Intraday-Engine: ${msg}`);
+      if (isNew) this.onError?.(msg);
+    } finally { this.busy = false; }
   }
 
   private async step(): Promise<void> {
     const clock = await this.alpaca.clock();
-    if (!clock.is_open) return;
+    if (!clock.is_open) { this.diag.skipped = "Börse geschlossen"; return; }
     const active = await activeRules();
-    if (!active) return;
+    if (!active) { this.diag.skipped = "keine aktive Regel"; return; }
+    this.diag.skipped = null;
+    this.diag.lastRun = new Date().toISOString();
     const { rules, version } = active;
     const now = Date.parse(clock.timestamp);
     const day = clock.timestamp.slice(0, 10);
     if (this.state.day !== day) this.state = { day, trades: 0, halted: null, cooldown: {}, lastBar: {}, held: {} };
+    if (this.diag.day !== day) Object.assign(this.diag, { day, candles: 0, conditions: rules.entry.map(() => 0), allMet: 0, blocked: {} });
+    const block = (why: string) => { this.diag.blocked[why] = (this.diag.blocked[why] ?? 0) + 1; };
 
     const closeMs = Date.parse(clock.next_close);
     const openMs = closeMs - 390 * 60_000; // regulärer Handelstag 6,5 h (verkürzte Tage: konservativ)
@@ -341,13 +370,18 @@ export class IntradayEngine {
       // ── Einstieg: nur einmal pro neuer Kerze prüfen ──
       if (this.state.lastBar[sym] === last.t) continue;
       this.state.lastBar[sym] = last.t;
-      if (!rules.symbols.includes(sym) || this.state.halted) continue;
-      if (minsSinceOpen < rules.risk.no_entry_first_min) continue;
-      if (this.state.trades >= rules.risk.max_trades_per_day) continue;
-      if ((this.state.cooldown[sym] ?? 0) > now) continue;
-      if (mine.size >= rules.sizing.max_positions) continue;
-      if (!rules.entry.every((c) => holdsAt(c, series, last_i))) continue;
-      if (Number(acct.buying_power) < rules.sizing.usd_per_trade) continue;
+      if (!rules.symbols.includes(sym)) continue;
+      this.diag.candles++;
+      const met = rules.entry.map((c) => holdsAt(c, series, last_i));
+      met.forEach((m, i) => { if (m) this.diag.conditions[i] = (this.diag.conditions[i] ?? 0) + 1; });
+      if (!met.every(Boolean)) continue;
+      this.diag.allMet++;
+      if (this.state.halted) { block("Tagesverlust-Grenze"); continue; }
+      if (minsSinceOpen < rules.risk.no_entry_first_min) { block("erste Minuten nach Eröffnung"); continue; }
+      if (this.state.trades >= rules.risk.max_trades_per_day) { block("max. Trades pro Tag"); continue; }
+      if ((this.state.cooldown[sym] ?? 0) > now) { block("Abkühlzeit"); continue; }
+      if (mine.size >= rules.sizing.max_positions) { block("max. Positionen"); continue; }
+      if (Number(acct.buying_power) < rules.sizing.usd_per_trade) { block("zu wenig Kaufkraft"); continue; }
 
       const reason = `Einstieg (${rules.timeframe}-Min.-Kerze ${new Date(last.t).toLocaleTimeString("de-DE", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit" })} NY): ${rules.entry.map((c) => `${describe(c.left as ExprT)} ${c.op} ${describe(c.right as ExprT)}`).join(" UND ")}`;
       const order = await this.alpaca.buyNotional(sym, rules.sizing.usd_per_trade, `hg-${randomUUID().slice(0, 18)}`);

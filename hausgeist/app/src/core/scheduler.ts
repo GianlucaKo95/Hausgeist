@@ -7,7 +7,7 @@ import type { AlpacaPaper } from "../adapters/alpaca.js";
 import { loadState, runDay } from "./paper-trading.js";
 import { quoteTool } from "../tools/trading.js";
 import { bankInfo } from "./banks.js";
-import { Travel, whereIs, zoneEdge, leaveAt, isOnlineLocation, distanceM } from "./location.js";
+import { Travel, whereIs, zoneEdge, leaveAt, isOnlineLocation, distanceM, normZone } from "./location.js";
 import { blzFromIban, type FinTSProvider } from "../adapters/payment.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,6 +22,7 @@ import { planCalendarReminders, stillValid } from "./calendar-insights.js";
 import { tuningStores } from "./agent-tuning.js";
 import { Conversations } from "./conversations.js";
 import type { MasterAgent } from "../agents/master.js";
+import type { ApnsClient } from "../adapters/apns.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { ACTION_APPROVE, ACTION_REJECT } from "../agents/finance.js";
 import { ACTION_OK, ACTION_NO } from "./actions.js";
@@ -91,9 +92,12 @@ export class Routines {
   private lastTradingCheck = 0;
   private paperRetryAt = 0;
   private lastIntradayReview = 0;
+  private intradayRetryAt = 0;
   private lastDbCheck = 0;
   dbWatch?: DbWatch;
   master?: MasterAgent;
+  apns?: ApnsClient;
+  private lastLocationWake: Record<string, number> = {};
   private convs?: Conversations;
   intraday?: IntradayEngine;
   alpaca?: AlpacaPaper;
@@ -222,9 +226,17 @@ export class Routines {
         await this.notifyUsers(admins, "Intraday – Strategie für heute", t.slice(0, 1500));
       }
     }
-    if (time < p.report_time || this.lastDaily.intraday === date) return;
+    if (time < p.report_time || this.lastDaily.intraday === date || time > "23:45") return;
+    // Erst nach Erfolg als erledigt merken – bei einem Fehler (Alpaca/Modell kurz weg) einmal pro Viertelstunde neu versuchen
+    if (Date.now() < this.intradayRetryAt) return;
+    let text: string | null;
+    try {
+      text = await reviewDay(this.config, this.alpaca!, date);
+    } catch (e) {
+      this.intradayRetryAt = Date.now() + 15 * 60_000;
+      throw e;
+    }
     this.once("intraday", date);
-    const text = await reviewDay(this.config, this.alpaca!, date);
     if (!text) return;
     const admins = (await listUsers()).filter((u) => u.role === "admin");
     await this.notifyUsers(admins, "Intraday – Tagesfazit", text.slice(0, 1500));
@@ -367,13 +379,24 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
     if (!events.length) return;
     const mode = this.config.travel_mode;
     for (const u of await this.adults()) {
-      // Nur ein frischer Standort zählt (sonst würde von einem alten Ort aus gerechnet)
-      const pos = whereIs(u, this.base.positions, states, 45 * 60_000)?.pos;
-      if (!pos) { log.debug(`Losfahren: kein aktueller Standort für ${u.name}`); continue; }
-      for (const e of events) {
+      const mine = events.filter((e) => {
         const owner = this.base.calendar.ownerOf(e.calendar);
         // Kalender gehören einer Person (Name, wie in der App gewählt) oder dem ganzen Haushalt
-        if (owner && owner !== "shared" && owner.toLowerCase() !== u.name.toLowerCase() && owner !== u.id) continue;
+        return !owner || owner === "shared" || owner.toLowerCase() === u.name.toLowerCase() || owner === u.id;
+      });
+      if (!mine.length) continue;
+      // Genaue Position höchstens 20 Min. alt – sonst Mittelpunkt der Zone, in der man ist (zuhause, Arbeit …)
+      const where = whereIs(u, this.base.positions, states, 20 * 60_000);
+      // Steht in den nächsten 2½ Stunden ein Termin an und ist die Position nicht frisch:
+      // App per stiller Mitteilung um den aktuellen Standort bitten (höchstens alle 10 Minuten).
+      const soon = mine.some((e) => new Date(e.start).getTime() - now.getTime() < 150 * 60_000);
+      if (soon && !where?.exact && this.apns && Date.now() - (this.lastLocationWake[u.id] ?? 0) > 10 * 60_000) {
+        this.lastLocationWake[u.id] = Date.now();
+        void this.apns.requestLocation(u.id).catch(() => false);
+      }
+      const pos = where?.pos;
+      if (!pos) { log.debug(`Losfahren: kein aktueller Standort für ${u.name}`); continue; }
+      for (const e of mine) {
         const key = `${u.id}|${e.uid ?? `${e.calendar}|${e.title}`}|${e.start}`;
         if (sent[key]) continue;
         let dest = e.geo ?? null;
@@ -395,9 +418,10 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
         const leave = at.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" });
         const how = { car: "Fahrt", bike: "mit dem Rad", foot: "zu Fuß" }[mode];
         const place = e.location!.split("\n")[0];
+        const from = where!.exact ? "von deinem Standort" : normZone(where!.zone) === "home" ? "von zuhause" : `von ${where!.zone}`;
         const body = now > at
-          ? `${e.title} um ${time} (${place}). ${min} Min. ${how} – eigentlich wärst du um ${leave} losgefahren, also jetzt direkt los.`
-          : `${e.title} um ${time} (${place}). ${min} Min. ${how} plus ${this.config.departure_buffer_min} Min. Puffer – los um ${leave}.`;
+          ? `${e.title} um ${time} (${place}). ${min} Min. ${how} ${from} – eigentlich wärst du um ${leave} losgefahren, also jetzt direkt los.`
+          : `${e.title} um ${time} (${place}). ${min} Min. ${how} ${from} plus ${this.config.departure_buffer_min} Min. Puffer – los um ${leave}.`;
         await this.notifyUsers([u], `Zeit loszufahren: ${e.title}`, body);
         sent[key] = Date.now();
         log.info(`Losfahr-Hinweis für ${u.name}: ${e.title} (${min} Min.)`);

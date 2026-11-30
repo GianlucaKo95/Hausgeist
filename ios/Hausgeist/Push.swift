@@ -31,6 +31,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         Task { @MainActor in await PushRegistration.upload(token: token) }
     }
 
+    /// Stille Mitteilung vom Hausgeist: kurz vor einem Termin den aktuellen Standort schicken.
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        guard userInfo["hg"] as? String == "location" else { completionHandler(.noData); return }
+        Task { @MainActor in
+            let sent = await LocationService.shared.reportNow()
+            completionHandler(sent ? .newData : .noData)
+        }
+    }
+
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         print("Push-Registrierung fehlgeschlagen: \(error.localizedDescription)")
     }

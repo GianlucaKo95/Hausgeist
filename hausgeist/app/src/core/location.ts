@@ -146,7 +146,7 @@ export function zoneAt(pos: { lat: number; lon: number }, list: Place[]): string
  */
 export class Positions {
   private readonly path: string;
-  private data: Record<string, { lat?: number; lon?: number; accuracy?: number; zone: string; at: number }>;
+  private data: Record<string, { lat?: number; lon?: number; accuracy?: number; zone: string; at: number; posAt?: number }>;
 
   constructor(dataDir: string) {
     this.path = join(dataDir, "positions.json");
@@ -158,7 +158,7 @@ export class Positions {
   }
 
   update(userId: string, pos: { lat: number; lon: number; accuracy?: number }, zone: string): void {
-    this.data[userId] = { ...pos, zone, at: Date.now() };
+    this.data[userId] = { ...pos, zone, at: Date.now(), posAt: Date.now() };
     this.save();
   }
 
@@ -168,6 +168,13 @@ export class Positions {
     if (event === "enter") this.data[userId] = { ...cur, zone, at: Date.now() };
     else if (!cur || normZone(cur.zone) === normZone(zone)) this.data[userId] = { ...cur, zone: "not_home", at: Date.now() };
     this.save();
+  }
+
+  /** Wie alt ist die letzte genaue Position (Koordinaten)? Unendlich, wenn keine. */
+  posAge(userId: string): number {
+    const p = this.data[userId];
+    const t = p?.posAt ?? (p?.lat !== undefined ? p.at : undefined);
+    return t === undefined ? Infinity : Date.now() - t;
   }
 
   get(userId: string, maxAgeMs = 12 * 3600_000) {
@@ -181,18 +188,26 @@ export class Positions {
   }
 }
 
-/** Aktuelle Zone/Position: zuerst aus der Hausgeist-App, sonst aus Home Assistant. */
-export function whereIs(user: AppUser, positions: Positions, states: HaState[], maxAgeMs?: number): { zone: string; pos: { lat: number; lon: number } | null; source: "app" | "ha" } | null {
-  const app = positions.get(user.id, maxAgeMs);
+/**
+ * Aktuelle Zone/Position: zuerst aus der Hausgeist-App, sonst aus Home Assistant.
+ * Koordinaten zählen nur, wenn sie frisch sind (posMaxAgeMs). Sonst gilt – solange man in einer
+ * bekannten Zone ist (Geofence meldet das Verlassen zuverlässig) – deren Mittelpunkt.
+ */
+export function whereIs(user: AppUser, positions: Positions, states: HaState[], posMaxAgeMs = 2 * 3_600_000): { zone: string; pos: { lat: number; lon: number } | null; source: "app" | "ha"; exact: boolean; ageMin: number | null } | null {
+  const app = positions.get(user.id);
   const person = personFor(user, states);
   const zonePos = (zone: string) => {
+    if (normZone(zone) === "unterwegs") return null;
     const p = places(states).find((x) => normZone(x.name) === normZone(zone));
     return p ? { lat: p.lat, lon: p.lon } : null;
   };
   if (app) {
-    const pos = app.lat !== undefined && app.lon !== undefined ? { lat: app.lat, lon: app.lon } : zonePos(app.zone) ?? positionOf(person, states);
-    return { zone: app.zone, pos, source: "app" };
+    const age = positions.posAge(user.id);
+    const fresh = app.lat !== undefined && app.lon !== undefined && age <= posMaxAgeMs;
+    const pos = fresh ? { lat: app.lat!, lon: app.lon! } : zonePos(app.zone);
+    return { zone: app.zone, pos, source: "app", exact: fresh, ageMin: Number.isFinite(age) ? Math.round(age / 60_000) : null };
   }
   if (!person) return null;
-  return { zone: person.state, pos: positionOf(person, states) ?? zonePos(person.state), source: "ha" };
+  const exact = positionOf(person, states);
+  return { zone: person.state, pos: exact ?? zonePos(person.state), source: "ha", exact: Boolean(exact), ageMin: null };
 }

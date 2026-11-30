@@ -68,7 +68,13 @@ export function familyTools(ctx: ToolContext) {
     tool("my_location", "Wo ist die anfragende Person gerade (Zone bzw. unterwegs)? Nur der eigene Standort.", {}, safe(async () => {
       const where = whereIs(ctx.user, ctx.positions, await ctx.ha.states());
       if (!where) return ok("Kein Standort bekannt – in der Hausgeist-App unter Einstellungen „Standort für Erinnerungen“ einschalten (Zugriff „Immer“).");
-      return ok({ zone: normZone(where.zone), quelle: where.source === "app" ? "Hausgeist-App" : "Home Assistant" });
+      return ok({
+        zone: normZone(where.zone),
+        quelle: where.source === "app" ? "Hausgeist-App" : "Home Assistant",
+        genaue_position: where.exact
+          ? `ja, ${where.ageMin ?? 0} Min. alt – Fahrzeiten rechne ich von dort (travel_time)`
+          : where.pos ? "nein – gerechnet wird vom Mittelpunkt der Zone; kurz vor Terminen holt sich der Hausgeist den aktuellen Standort" : "nein",
+      });
     })),
 
     tool("create_location_reminder", "Erinnerung beim Verlassen oder Erreichen eines Ortes (Zone), z. B. „Wenn ich von zuhause losgehe: Müll mitnehmen“. Nur für die eigene Person.", {
