@@ -3,6 +3,8 @@ import { z } from "zod";
 import { ok, safe, type ToolContext } from "./context.js";
 import { tuningStores } from "../core/agent-tuning.js";
 import { parseBerlin, berlinText } from "../core/time.js";
+import { fetchWeather, homeCoords } from "../core/weather.js";
+import { Travel, whereIs } from "../core/location.js";
 
 export const AGENT_KEYS = ["koordinator", "alle", "finance", "document", "shopping", "communication", "household", "tv", "family", "business", "it", "research"] as const;
 const AGENT_NAMES: Record<string, string> = {
@@ -20,6 +22,30 @@ export function selfTools(ctx: ToolContext) {
   const isAdmin = ctx.user.role === "admin";
 
   return [
+    tool("weather",
+      "Aktuelles Wetter und Vorhersage (Stunden und bis zu 7 Tage, Regen, Wind, Frost) – zuhause, am aktuellen Standort der Person oder an einem Ort. " +
+      "Immer nutzen, wenn das Wetter eine Rolle spielt (Kleidung, Ausflug, Wäsche, Garten, Auto enteisen, Fahrrad) – nie raten.",
+      {
+        ort: z.string().optional().describe("Stadt oder Adresse; leer = zuhause"),
+        hier: z.boolean().optional().describe("true = am aktuellen Standort der Person"),
+        tage: z.number().int().min(1).max(7).default(3),
+      },
+      safe(async (a) => {
+        const states = await ctx.ha.states();
+        let pos = homeCoords(states);
+        let where = "zuhause";
+        if (a.ort) {
+          pos = await new Travel(ctx.config.dataDir ?? "/data").geocode(a.ort);
+          where = a.ort;
+          if (!pos) return ok(`Ort „${a.ort}“ nicht gefunden – bitte mit Stadt angeben.`);
+        } else if (a.hier) {
+          const w = whereIs(ctx.user, ctx.positions, states, 6 * 3_600_000);
+          if (w?.pos) { pos = w.pos; where = "aktueller Standort"; }
+        }
+        if (!pos) return ok("Kein Ort bekannt – in Home Assistant ist kein Zuhause (zone.home) eingetragen. Bitte einen Ort nennen.");
+        return ok({ ort: where, ...(await fetchWeather(pos, a.tage)) });
+      })),
+
     tool("schedule_wakeup",
       "Dich selbst zu einem Zeitpunkt wecken, um dann selbstständig weiterzuarbeiten – z. B. nachsehen, ob eine Antwort/Zahlung/Lieferung kam, " +
       "einen Preis erneut prüfen, vor einer Frist handeln, am Morgen etwas vorbereiten. Zum Zeitpunkt läuft der Auftrag mit allen Agenten; gibt es etwas " +

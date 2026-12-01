@@ -20,6 +20,7 @@ import { mailTools } from "../tools/mail.js";
 import { runMiniAgent, parseJsonObject } from "./mini-agent.js";
 import { planCalendarReminders, stillValid } from "./calendar-insights.js";
 import { tuningStores } from "./agent-tuning.js";
+import { fetchWeather, homeCoords, briefLine } from "./weather.js";
 import { Conversations } from "./conversations.js";
 import type { MasterAgent } from "../agents/master.js";
 import type { ApnsClient } from "../adapters/apns.js";
@@ -549,9 +550,17 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
       const days = Math.round((Date.parse(d.due_date) - Date.parse(today)) / 86_400_000);
       return remindDays.includes(days) || days < 0;
     });
+    // Wetter für zuhause – steht im Briefing immer ganz oben
+    let weather: string | null = null;
+    try {
+      const home = homeCoords(await this.ha.states());
+      if (home) weather = briefLine(await fetchWeather(home, 1));
+    } catch (e) {
+      log.warn("Wetter für das Briefing nicht abrufbar", e);
+    }
     for (const u of users) {
       if (!u.notify_service) continue;
-      const lines: string[] = [];
+      const lines: string[] = weather ? [`🌤️ ${weather}`] : [];
       if (u.role !== "child") {
         for (const d of due) {
           const days = Math.round((Date.parse(d.due_date) - Date.parse(today)) / 86_400_000);

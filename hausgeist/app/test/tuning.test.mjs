@@ -42,3 +42,16 @@ test("Ort: Apple-Koordinaten und Online-Termine", () => {
   assert.equal(isOnlineLocation("Microsoft Teams-Besprechung"), true);
   assert.equal(isOnlineLocation("Königstraße 1\nDuisburg"), false);
 });
+
+import { briefLine, describeCode, homeCoords } from "../dist/core/weather.js";
+test("Wetter: Briefingzeile und Zuhause-Koordinaten", () => {
+  assert.equal(describeCode(61), "leichter Regen");
+  assert.deepEqual(homeCoords([{ entity_id: "zone.home", state: "0", attributes: { latitude: 51.43, longitude: 6.76 } }]), { lat: 51.43, lon: 6.76 });
+  const line = briefLine({
+    jetzt: { temperatur: 3.6, gefuehlt: 1, wetter: "bedeckt", niederschlag_mm: 0, wind_kmh: 10, boeen_kmh: 20 },
+    naechste_stunden: [{ zeit: "14:00", temperatur: 6, regenwahrscheinlichkeit: 20, wetter: "bedeckt" }, { zeit: "15:00", temperatur: 6, regenwahrscheinlichkeit: 80, wetter: "Regen" }],
+    tage: [{ datum: "2026-12-01", min: 1, max: 7, regenwahrscheinlichkeit: 80, niederschlag_mm: 3, wetter: "Regen", sonnenaufgang: "08:10", sonnenuntergang: "16:25" }],
+    frost_naechste_nacht: true, quelle: "x",
+  });
+  assert.equal(line, "Wetter: 1–7 °C, Regen, Regen 80 % ab 15:00 Uhr, jetzt 4 °C · Frost in der Nacht");
+});
