@@ -38,7 +38,7 @@ test("Zahlungsabgleich und Hilfsfunktionen", () => {
 test("MT940-Buchungen vereinheitlichen", () => {
   const st = [{ transactions: [
     { amount: 12.99, isExpense: true, isCredit: false, entryDate: "2026-11-03", valueDate: "2026-11-03", description: "SEPA-BASISLASTSCHRIFT", code: "NDDT", descriptionStructured: { name: "Netflix", iban: "NL00XXX", text: "SEPA-BASISLASTSCHRIFT", reference: { raw: "Abo November" } } },
-    { amount: 2500, isExpense: false, isCredit: true, entryDate: "2026-11-30", valueDate: "2026-11-30", description: "GUTSCHRIFT", code: "NTRF", descriptionStructured: { name: "Arbeitgeber", iban: "", text: "LOHN", reference: { raw: "Gehalt" } } },
+    { amount: 2500, isExpense: true, isCredit: true, entryDate: "2026-11-30", valueDate: "2026-11-30", description: "GUTSCHRIFT", code: "NTRF", descriptionStructured: { name: "Arbeitgeber", iban: "", text: "LOHN", reference: { raw: "Gehalt" } } },
   ] }];
   const out = normalizeStatements("DE02120300000000202051", st);
   assert.equal(out[0].amount_cents, -1299);

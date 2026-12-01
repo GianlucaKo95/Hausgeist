@@ -20,6 +20,8 @@ export interface AccountSnapshot {
 }
 
 interface Store {
+  /** 2 = Vorzeichen aus isCredit (vorher waren auch Gutschriften negativ) */
+  version?: number;
   accounts: Record<string, AccountSnapshot>;
   /** Freigabe-ID → Buchungs-ID (Zahlung im Konto gefunden) */
   reconciled: Record<string, string>;
@@ -35,9 +37,11 @@ export class BankingData {
     this.file = join(dataDir, "bank-data.json");
     try {
       const s = JSON.parse(readFileSync(this.file, "utf8")) as Partial<Store>;
-      this.store = { accounts: s.accounts ?? {}, reconciled: s.reconciled ?? {} };
+      this.store = { version: 2, accounts: s.accounts ?? {}, reconciled: s.reconciled ?? {} };
+      // Alte Daten mit falschen Vorzeichen verwerfen – der nächste Abruf holt die 90 Tage neu
+      if ((s.version ?? 1) < 2) { this.store.accounts = {}; this.save(); }
     } catch {
-      this.store = { accounts: {}, reconciled: {} };
+      this.store = { version: 2, accounts: {}, reconciled: {} };
     }
   }
 

@@ -65,7 +65,8 @@ export function normalizeStatements(iban: string, statements: Fints.Statement[])
       const ref = d?.reference as { raw?: string; text?: string } | undefined;
       const purpose = (ref?.raw ?? d?.text ?? t.description ?? "").replace(/\s+/g, " ").trim();
       const name = (d?.name ?? "").replace(/\s+/g, " ").trim();
-      const cents = Math.round(t.amount * 100) * (t.isExpense ? -1 : 1);
+      // isCredit (C/RC) zählt – „isExpense“ von mt940-js ist fast immer true, auch bei Gutschriften
+      const cents = Math.round(t.amount * 100) * (t.isCredit ? 1 : -1);
       const date = String(t.entryDate || t.valueDate).slice(0, 10);
       const base = `${iban}|${date}|${cents}|${name}|${purpose.slice(0, 80)}`;
       const n = (seen.get(base) ?? 0) + 1; // gleiche Buchung zweimal am Tag → eigene IDs
