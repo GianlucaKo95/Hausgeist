@@ -1,3 +1,4 @@
+import { sender } from "../core/agent-names.js";
 import { isoDay } from "../core/time.js";
 import { keyForBlz, loginForIban } from "../core/banks.js";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
@@ -89,7 +90,7 @@ export function financeTools(ctx: ToolContext) {
         try {
           const { fresh, snapshot } = await banking.syncOne(r, {
             wait: true,
-            hooks: { onBankApproval: async (text) => { if (ctx.user.notify_service) await ctx.ha.notify(ctx.user.notify_service, "Banking-App öffnen", `${r.label}: ${text}`); } },
+            hooks: { onBankApproval: async (text) => { if (ctx.user.notify_service) await ctx.ha.notify(ctx.user.notify_service, sender("finance", "Banking-App öffnen"), `${r.label}: ${text}`); } },
           });
           out.push(`${r.label}: ${snapshot.balance ? euro(snapshot.balance.booked_cents) : "Kontostand unbekannt"}, ${fresh.length} neue Buchungen`);
         } catch (e) {

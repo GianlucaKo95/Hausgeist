@@ -1,3 +1,4 @@
+import { sender, agentForHint } from "./agent-names.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import type { Config } from "./config.js";
@@ -100,7 +101,7 @@ export class ProactiveRoutines {
     const hint = this.hub.record({ user_id: u.id, kind, key, text, conv_id: convId });
     const plain = text.replace(/[*_#`>]/g, "").replace(/\s+/g, " ");
     if (u.notify_service) {
-      await this.ha.notify(u.notify_service, "Hausgeist", plain.length > 220 ? `${plain.slice(0, 217)}…` : plain, [
+      await this.ha.notify(u.notify_service, sender(agentForHint(kind)), plain.length > 220 ? `${plain.slice(0, 217)}…` : plain, [
         { action: `${FEEDBACK_YES}${hint.id}`, title: "Hilfreich" },
         { action: `${FEEDBACK_NO}${hint.id}`, title: "Nicht nötig" },
       ], `conv:${convId}`).catch((e) => log.warn(`Mitteilung an ${u.name} fehlgeschlagen`, e));

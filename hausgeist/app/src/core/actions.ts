@@ -1,3 +1,4 @@
+import { sender, agentForAction } from "./agent-names.js";
 import type { WindowsPc } from "../adapters/pc.js";
 import { desktopWrapper } from "../adapters/pc.js";
 import type { FritzBox } from "../adapters/fritzbox.js";
@@ -116,7 +117,7 @@ export class ActionService {
     const title = { send_mail: "Mail senden?", order: "Bestellen?", ha_service: "Gerät schalten?", calendar_event: "Termin eintragen?", booking: "Buchen?", pc_command: "Befehl am PC ausführen?", fritz_reboot: "FRITZ!Box neu starten?" }[kind];
     const requester = meta.requestedBy ? `\nAngefragt von ${meta.requestedBy.name}` : "";
     for (const u of approvers) {
-      await this.ha.notify(u.notify_service!, title, `${meta.summary}${requester}`, [
+      await this.ha.notify(u.notify_service!, sender(agentForAction[kind] ?? "koordinator", title), `${meta.summary}${requester}`, [
         { action: `${ACTION_OK}${data.id}`, title: "Freigeben" },
         { action: `${ACTION_NO}${data.id}`, title: "Ablehnen", destructive: true },
       ], `hg-act-${data.id}`);
@@ -137,7 +138,7 @@ export class ActionService {
       return true;
     }
     const r = await this.decide(user, id, ok);
-    if (!r.ok && user.notify_service) await this.ha.notify(user.notify_service, "Freigabe nicht möglich", r.message);
+    if (!r.ok && user.notify_service) await this.ha.notify(user.notify_service, sender("koordinator", "Freigabe nicht möglich"), r.message);
     return true;
   }
 
@@ -182,7 +183,7 @@ export class ActionService {
       await audit({ agent: "executor", action: act.kind, level: 2, result: "failed", user_id: decider.id, ref_table: "actions", ref_id: id, detail: { error: result } });
       log.error(`Aktion ${id} fehlgeschlagen`, e);
     }
-    if (decider.notify_service) await this.ha.notify(decider.notify_service, title, result);
+    if (decider.notify_service) await this.ha.notify(decider.notify_service, sender(agentForAction[act.kind] ?? "koordinator", title === "Hausgeist" ? undefined : title), result);
     return result;
   }
 

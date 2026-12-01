@@ -1,3 +1,4 @@
+import { sender } from "../core/agent-names.js";
 import { parseBerlin, berlinText, berlinIso } from "../core/time.js";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
@@ -233,7 +234,7 @@ export function familyTools(ctx: ToolContext) {
       const { listUsers } = await import("../core/db.js");
       const data = (await listUsers()).find((u) => u.name.toLowerCase() === a.person.trim().toLowerCase());
       if (!data?.notify_service) throw new Error(`${a.person} ist nicht erreichbar (keine App und kein Benachrichtigungsdienst)`);
-      await ctx.ha.notify(data.notify_service, `Erinnerung von ${ctx.user.name}`, a.message);
+      await ctx.ha.notify(data.notify_service, sender("family", `Erinnerung von ${ctx.user.name}`), a.message);
       return ok(`Erinnerung an ${data.name} geschickt`);
     })),
 

@@ -1,3 +1,4 @@
+import { sender } from "../core/agent-names.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { createHash } from "node:crypto";
 import type { Config } from "../core/config.js";
@@ -143,7 +144,7 @@ export class IntakeAgent {
       (info.contract_monthly_cents ? `, ${formatEuro(info.contract_monthly_cents)}/Monat` : "") +
       (deadline ? `\nKündigen bis ${deadline.split("-").reverse().join(".")}` : "\nKündigungsfrist nicht erkannt – bitte ergänzen");
     const notify = src.owner?.notify_service ? [src.owner] : (await listUsers()).filter((u) => u.role === "admin" && u.notify_service);
-    for (const u of notify) await this.ha.notify(u.notify_service!, "Vertrag erkannt", msg);
+    for (const u of notify) await this.ha.notify(u.notify_service!, sender("document", "Vertrag erkannt"), msg);
     return `Vertrag erkannt und erfasst. ${msg.replace("\n", " – ")}`;
   }
 

@@ -1,3 +1,4 @@
+import { sender } from "../core/agent-names.js";
 import { randomUUID } from "node:crypto";
 import { db, audit, listUsers } from "../core/db.js";
 import { formatEuro } from "../core/checks.js";
@@ -33,7 +34,7 @@ export class Executor {
     const notifyDecider = async (title: string, msg: string) => {
       const users = await listUsers();
       const u = users.find((x) => x.id === a.decided_by);
-      if (u?.notify_service) await this.ha.notify(u.notify_service, title, msg);
+      if (u?.notify_service) await this.ha.notify(u.notify_service, sender("finance", title), msg);
     };
 
     if (!inv || inv.status !== "approved") return;

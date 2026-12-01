@@ -1,3 +1,4 @@
+import { sender } from "./core/agent-names.js";
 import { hgEvents } from "./core/events.js";
 import { listUsers } from "./core/db.js";
 import { createServer, type Server } from "node:http";
@@ -118,7 +119,7 @@ async function main() {
   // Fehler der Intraday-Engine sofort melden statt still weiterzulaufen
   intraday.onError = (msg) => {
     void listUsers().then((users) => {
-      for (const u of users.filter((x) => x.role === "admin" && x.notify_service)) void ha.notify(u.notify_service!, "Intraday-Engine handelt nicht", msg.slice(0, 300));
+      for (const u of users.filter((x) => x.role === "admin" && x.notify_service)) void ha.notify(u.notify_service!, sender("finance", "Intraday-Engine handelt nicht"), msg.slice(0, 300));
     }).catch(() => undefined);
   };
   routines.dbWatch = dbWatch;

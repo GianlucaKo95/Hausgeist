@@ -33,3 +33,28 @@ export function displayCategory(stored: string | null | undefined): string {
 /** Für die Prompts: wer ist wer. */
 export const TEAM_TEXT = Object.entries(AGENT_PERSONAS)
   .map(([k, p]) => `${p.name} = ${p.role}${k === "koordinator" ? " (du selbst)" : ` (Agent „${k}“)`}`).join(", ");
+
+/** Absender einer Mitteilung: „Louis · Zahlung: Stadtwerke“ bzw. nur „Harvey“. */
+export function sender(key: keyof typeof AGENT_PERSONAS | string, title?: string): string {
+  const name = AGENT_PERSONAS[key]?.name ?? AGENT_PERSONAS.koordinator.name;
+  return title ? `${name} · ${title}` : name;
+}
+
+/** Wer meldet einen proaktiven Hinweis dieser Art? */
+export function agentForHint(kind: string): string {
+  const k = kind.toLowerCase();
+  if (/umsatz|abo|zahlung|konto|bank|rechnung|frist|geld|finanz/.test(k)) return "finance";
+  if (/mail|post/.test(k)) return "communication";
+  if (/einkauf|angebot|preis/.test(k)) return "shopping";
+  if (/frost|auto|akku|haus|energie|geraet|gerät|heizung/.test(k)) return "household";
+  if (/termin|geburtstag|regen|familie|kalender/.test(k)) return "family";
+  if (/vertrag|dokument/.test(k)) return "document";
+  if (/reise|recherche/.test(k)) return "research";
+  return "koordinator";
+}
+
+/** Wer ist für eine freigabepflichtige Aktion zuständig? */
+export const agentForAction: Record<string, string> = {
+  send_mail: "communication", order: "shopping", ha_service: "household", calendar_event: "family",
+  booking: "research", pc_command: "it", fritz_reboot: "it",
+};

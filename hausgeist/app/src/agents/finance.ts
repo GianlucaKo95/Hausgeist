@@ -1,3 +1,4 @@
+import { sender } from "../core/agent-names.js";
 import { db, audit, listUsers } from "../core/db.js";
 import {
   approversFor, canApprove, duplicateKey, formatEuro, formatIban, isValidIban, normalizeIban,
@@ -115,7 +116,7 @@ export class FinanceAgent {
     ].filter(Boolean);
 
     for (const u of recipients) {
-      await this.ha.notify(u.notify_service!, `Zahlung: ${input.issuer}`, lines.join("\n"), [
+      await this.ha.notify(u.notify_service!, sender("finance", `Zahlung: ${input.issuer}`), lines.join("\n"), [
         { action: `${ACTION_APPROVE}${approval.id}`, title: "Freigeben" },
         { action: `${ACTION_REJECT}${approval.id}`, title: "Ablehnen", destructive: true },
       ], `hg-${approval.id}`);
@@ -141,7 +142,7 @@ export class FinanceAgent {
     }).select("id").single();
     if (error) throw error;
     for (const a of admins.filter((u) => u.notify_service)) {
-      await this.ha.notify(a.notify_service!, `Zahlung prüfen: ${input.issuer}`, `${reason}\n${formatEuro(input.amount_cents)} – keine Zahlung angestoßen.`);
+      await this.ha.notify(a.notify_service!, sender("finance", `Zahlung prüfen: ${input.issuer}`), `${reason}\n${formatEuro(input.amount_cents)} – keine Zahlung angestoßen.`);
     }
     await audit({ agent: "finance", action: "needs_review", level: 1, result: reason, ref_table: "invoices", ref_id: inv.id });
     log.warn(`Zur Prüfung: ${input.issuer} – ${reason}`);
@@ -162,7 +163,7 @@ export class FinanceAgent {
       return;
     }
     const r = await this.decide(user, approvalId, approve);
-    if (!r.ok && user.notify_service) await this.ha.notify(user.notify_service, "Freigabe nicht möglich", r.message);
+    if (!r.ok && user.notify_service) await this.ha.notify(user.notify_service, sender("finance", "Freigabe nicht möglich"), r.message);
   }
 
   /** Entscheidung über eine Zahlungsfreigabe – aus der HA-Benachrichtigung oder der App. */

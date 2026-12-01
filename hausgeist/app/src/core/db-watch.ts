@@ -1,3 +1,4 @@
+import { sender } from "./agent-names.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { db, listUsers } from "./db.js";
@@ -78,7 +79,7 @@ export class DbWatch {
 
   private async tell(title: string, msg: string): Promise<void> {
     for (const u of this.admins) {
-      try { await this.notify(u.notify_service!, title, msg); } catch (e) { log.error("Warnung nicht zugestellt", e); }
+      try { await this.notify(u.notify_service!, sender("it", title), msg); } catch (e) { log.error("Warnung nicht zugestellt", e); }
     }
   }
 

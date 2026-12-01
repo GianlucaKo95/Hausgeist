@@ -1,3 +1,4 @@
+import { sender } from "./agent-names.js";
 import type { BankSync } from "./banking-sync.js";
 import type { ProactiveHub } from "./proactive.js";
 import type { CalendarHub } from "../adapters/calendar.js";
@@ -126,7 +127,7 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
     const target = (await listUsers()).find((u) => u.id === job.userId);
     if (!target?.notify_service) return;
     const text = job.status === "done" ? job.reply ?? "" : `Das hat nicht geklappt: ${job.error}`;
-    await ha.notify(target.notify_service, "Hausgeist", text.slice(0, 1500));
+    await ha.notify(target.notify_service, sender("koordinator"), text.slice(0, 1500));
   });
 
   const server = createServer(async (req, res) => {
@@ -250,7 +251,7 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
           const reply = await Promise.race([work, timeout]);
           if (reply !== null) return json(res, 200, { reply });
           work.then(async (r) => {
-            if (user.notify_service) await ha.notify(user.notify_service, "Hausgeist", r.slice(0, 1500));
+            if (user.notify_service) await ha.notify(user.notify_service, sender("koordinator"), r.slice(0, 1500));
           }).catch((e) => log.error("Späte Antwort fehlgeschlagen", e));
           return json(res, 200, { reply: "Das dauert etwas länger – ich schicke dir die Antwort als Mitteilung.", pending: true });
         }

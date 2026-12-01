@@ -1,3 +1,4 @@
+import { sender } from "./agent-names.js";
 import { listFolders, listMails, type FolderInfo } from "../adapters/mail.js";
 import { visibleMailboxes } from "../tools/context.js";
 import type { DbWatch } from "./db-watch.js";
@@ -270,7 +271,7 @@ export class Routines {
     }
     if (!r) return;
     const admins = (await listUsers()).filter((u) => u.role === "admin");
-    await this.notifyUsers(admins, "Musterdepot – Tagesfazit", r.text.slice(0, 1500));
+    await this.notifyUsers(admins, sender("finance", "Musterdepot – Tagesfazit"), r.text.slice(0, 1500));
   }
 
   private async intradayReview(date: string, time: string): Promise<void> {
@@ -281,7 +282,7 @@ export class Routines {
       const t = await designStrategy(this.config, this.alpaca!);
       if (t) {
         const admins = (await listUsers()).filter((u) => u.role === "admin");
-        await this.notifyUsers(admins, "Intraday – Strategie für heute", t.slice(0, 1500));
+        await this.notifyUsers(admins, sender("finance", "Intraday – Strategie für heute"), t.slice(0, 1500));
       }
     }
     if (time < p.report_time || this.lastDaily.intraday === date || time > "23:45") return;
@@ -297,7 +298,7 @@ export class Routines {
     this.once("intraday", date);
     if (!text) return;
     const admins = (await listUsers()).filter((u) => u.role === "admin");
-    await this.notifyUsers(admins, "Intraday – Tagesfazit", text.slice(0, 1500));
+    await this.notifyUsers(admins, sender("finance", "Intraday – Tagesfazit"), text.slice(0, 1500));
   }
 
   private async notifyUsers(users: AppUser[], title: string, message: string): Promise<void> {
@@ -327,10 +328,10 @@ export class Routines {
       status[bank] = { state, since: today };
       const name = bankInfo(this.config, bank).name;
       if (state === "active") {
-        await this.notifyUsers(admins, `${name} ist freigeschaltet`, "Die Bank kennt jetzt die Registrierungsnummer des Hausgeists. Überweisungen über dieses Konto sind möglich.");
+        await this.notifyUsers(admins, sender("finance", `${name} ist freigeschaltet`), "Die Bank kennt jetzt die Registrierungsnummer des Hausgeists. Überweisungen über dieses Konto sind möglich.");
       } else if (state === "pin") {
         // Nicht weiter probieren – sonst droht eine PIN-Sperre.
-        await this.notifyUsers(admins, `${name}: Anmeldung abgelehnt`, "Die Bank meldet einen falschen Anmeldenamen oder eine falsche PIN. Bitte in der App unter Konten prüfen.");
+        await this.notifyUsers(admins, sender("finance", `${name}: Anmeldung abgelehnt`), "Die Bank meldet einen falschen Anmeldenamen oder eine falsche PIN. Bitte in der App unter Konten prüfen.");
       }
       log.info(`FinTS ${name}: ${state}`);
     }
@@ -349,7 +350,7 @@ export class Routines {
         continue;
       }
       const u = users.find((x) => x.id === r.user_id);
-      if (u?.notify_service) await this.ha.notify(u.notify_service, "Erinnerung", r.message);
+      if (u?.notify_service) await this.ha.notify(u.notify_service, sender("family", "Erinnerung"), r.message);
       const next = nextRun(new Date(r.due_at), r.repeat);
       // Bei verpassten Wiederholungen (z. B. nach Ausfall) bis in die Zukunft vorspulen.
       while (next && next.getTime() <= Date.now()) next.setTime(nextRun(next, r.repeat)!.getTime());
@@ -470,7 +471,7 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
       await this.convs.add(c, "ghost", reply);
       void this.convs.autoTitle(c, this.config, used, true).catch(() => undefined);
       const text = reply.replace(/[*_#`>]/g, "").replace(/\s+/g, " ");
-      if (u.notify_service) await this.ha.notify(u.notify_service, "Hausgeist", text.length > 220 ? `${text.slice(0, 217)}…` : text, [], `conv:${c.id}`);
+      if (u.notify_service) await this.ha.notify(u.notify_service, sender("koordinator"), text.length > 220 ? `${text.slice(0, 217)}…` : text, [], `conv:${c.id}`);
       await audit({ agent: "routine", action: "wakeup", level: 0, result: "gemeldet", detail: { label: w.agent, trigger: trigger?.slice(0, 200) ?? null, instruction: w.instruction.slice(0, 200) } });
     } catch (e) {
       log.warn(`Wecker für ${u.name} fehlgeschlagen`, e);
@@ -494,7 +495,7 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
       const fire = zoneEdge(r.last_state, now, r.zone, r.event);
       const patch: Record<string, unknown> = { last_state: now };
       if (fire) {
-        if (u.notify_service) await this.ha.notify(u.notify_service, r.event === "leave" ? `Du verlässt ${r.zone}` : `Angekommen: ${r.zone}`, r.message);
+        if (u.notify_service) await this.ha.notify(u.notify_service, sender("family", r.event === "leave" ? `Du verlässt ${r.zone}` : `Angekommen: ${r.zone}`), r.message);
         patch.fired_at = new Date().toISOString();
         if (!r.repeat) patch.active = false;
         log.info(`Orts-Erinnerung für ${u.name} (${r.event} ${r.zone}, Quelle ${where.source})`);
@@ -562,7 +563,7 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
         const body = now > at
           ? `${e.title} um ${time} (${place}). ${min} Min. ${how} ${from} – eigentlich wärst du um ${leave} losgefahren, also jetzt direkt los.`
           : `${e.title} um ${time} (${place}). ${min} Min. ${how} ${from} plus ${this.config.departure_buffer_min} Min. Puffer – los um ${leave}.`;
-        await this.notifyUsers([u], `Zeit loszufahren: ${e.title}`, body);
+        await this.notifyUsers([u], sender("family", `Zeit loszufahren: ${e.title}`), body);
         sent[key] = Date.now();
         log.info(`Losfahr-Hinweis für ${u.name}: ${e.title} (${min} Min.)`);
       }
@@ -609,14 +610,14 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
       if (result.startsWith("übersprungen")) {
         if (result.includes("nicht lesbar")) {
           const creator = (await listUsers()).find((u) => u.id === a.created_by);
-          if (creator) await this.notifyUsers([creator], "Geplante Schaltung ausgelassen", `${what}: ${result}`);
+          if (creator) await this.notifyUsers([creator], sender("household", "Geplante Schaltung ausgelassen"), `${what}: ${result}`);
         }
       } else if (result !== "ok") {
         const creator = (await listUsers()).find((u) => u.id === a.created_by);
-        if (creator) await this.notifyUsers([creator], "Geplante Schaltung fehlgeschlagen", `${what}: ${result}`);
+        if (creator) await this.notifyUsers([creator], sender("household", "Geplante Schaltung fehlgeschlagen"), `${what}: ${result}`);
       } else if (conditionInfo) {
         const creator = (await listUsers()).find((u) => u.id === a.created_by);
-        if (creator) await this.notifyUsers([creator], "Hausgeist", `${what} gestartet (${conditionInfo})`);
+        if (creator) await this.notifyUsers([creator], sender("household"), `${what} gestartet (${conditionInfo})`);
       }
     }
   }
@@ -653,7 +654,7 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
           }
         }
       }
-      await this.notifyUsers(targets, "Hausgeist", `${a.message}${extra}`);
+      await this.notifyUsers(targets, sender("household"), `${a.message}${extra}`);
       await db().from("alerts").update({ triggered: true, last_fired: new Date().toISOString() }).eq("id", a.id);
       await audit({ agent: "household", action: "alert", level: a.action ? 1 : 0, result: "fired", ref_table: "alerts", ref_id: a.id });
     }
@@ -721,7 +722,7 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
         lines.push(`🗓️ ${time}: ${ev.title}`);
       }
       for (const c of (chores ?? []).filter((c) => !c.assignee_id || c.assignee_id === u.id)) lines.push(`🧹 Fällig: ${c.title}`);
-      if (lines.length) await this.ha.notify(u.notify_service, "Hausgeist – heute", lines.join("\n"));
+      if (lines.length) await this.ha.notify(u.notify_service, sender("koordinator", "Heute"), lines.join("\n"));
     }
   }
 
@@ -795,7 +796,7 @@ Newsletter und Werbung nur als eine Zeile „x Newsletter/Werbung“. Wenn es ni
       const text = nothing
         ? lines.length ? `Seit ${sinceText} ${lines.length} neue Mail${lines.length === 1 ? "" : "s"}, nichts Wichtiges dabei.` : `Seit ${sinceText} keine neuen Mails.`
         : summary.slice(0, 1400);
-      await this.ha.notify(user.notify_service, "Mail-Überblick", problems.length ? `${text}\n\n⚠️ Nicht lesbar: ${problems.slice(0, 2).join("; ")}` : text);
+      await this.ha.notify(user.notify_service, sender("communication", "Mail-Überblick"), problems.length ? `${text}\n\n⚠️ Nicht lesbar: ${problems.slice(0, 2).join("; ")}` : text);
     }
   }
 
@@ -820,7 +821,7 @@ Antworte ausschließlich mit JSON: {"price_euro": Zahl oder null, "shop": "Händ
       if (price != null && price <= w.target_cents && !recently) {
         const users = await listUsers();
         const target = users.filter((u) => u.id === w.created_by);
-        await this.notifyUsers(target.length ? target : users.filter((u) => u.role === "admin"), "Preisalarm",
+        await this.notifyUsers(target.length ? target : users.filter((u) => u.role === "admin"), sender("shopping", "Preisalarm"),
           `${w.product}: ${formatEuro(price)} bei ${r?.shop ?? "?"} (Ziel ${formatEuro(w.target_cents)})${r?.url ? `\n${r.url}` : ""}`);
         await db().from("price_watches").update({ notified_at: new Date().toISOString() }).eq("id", w.id);
       }
@@ -847,7 +848,7 @@ Nur echte, belegbare Angebote. Wenn nichts Passendes: antworte genau NICHTS.`,
       maxTurns: 20,
       label: "angebote",
     });
-    if (text && !/^NICHTS\b/.test(text)) await this.notifyUsers(await this.adults(), "Angebote diese Woche", text.slice(0, 1500));
+    if (text && !/^NICHTS\b/.test(text)) await this.notifyUsers(await this.adults(), sender("shopping", "Angebote diese Woche"), text.slice(0, 1500));
   }
 
   // ── Liegengebliebene Freigaben ───────────────────────────────────────────
@@ -866,7 +867,7 @@ Nur echte, belegbare Angebote. Wenn nichts Passendes: antworte genau NICHTS.`,
     const { data: oldActs } = await db().from("actions").select("id").eq("status", "pending").lt("created_at", weekAgo);
     for (const a of oldActs ?? []) await db().from("actions").update({ status: "expired" }).eq("id", a.id).eq("status", "pending");
     if ((oldPays?.length ?? 0) + (oldActs?.length ?? 0) > 0) {
-      await this.notifyUsers(users.filter((u) => u.role === "admin"), "Hausgeist", `${(oldPays?.length ?? 0) + (oldActs?.length ?? 0)} Freigabe(n) nach 7 Tagen verfallen – nichts wurde ausgeführt.`);
+      await this.notifyUsers(users.filter((u) => u.role === "admin"), sender("koordinator"), `${(oldPays?.length ?? 0) + (oldActs?.length ?? 0)} Freigabe(n) nach 7 Tagen verfallen – nichts wurde ausgeführt.`);
     }
 
     // Nach 24 Stunden einmal täglich nachfassen.
@@ -878,7 +879,7 @@ Nur echte, belegbare Angebote. Wenn nichts Passendes: antworte genau NICHTS.`,
       const days = Math.floor((Date.now() - Date.parse(p.created_at)) / 86_400_000);
       const holder = (p.accounts as unknown as { holder_id: string | null } | null)?.holder_id ?? null;
       for (const u of approversFor(users, { amount_cents: p.amount_cents, payee_status: p.payee_status, account_holder_id: holder })) {
-        await this.ha.notify(u.notify_service!, "Wartet auf dich", `Zahlung ${formatEuro(p.amount_cents)} an ${issuer} wartet seit ${days} Tag(en).`, [
+        await this.ha.notify(u.notify_service!, sender("finance", "Wartet auf dich"), `Zahlung ${formatEuro(p.amount_cents)} an ${issuer} wartet seit ${days} Tag(en).`, [
           { action: `${ACTION_APPROVE}${p.id}`, title: "Freigeben" },
           { action: `${ACTION_REJECT}${p.id}`, title: "Ablehnen", destructive: true },
         ], `hg-${p.id}`);
@@ -894,7 +895,7 @@ Nur echte, belegbare Angebote. Wenn nichts Passendes: antworte genau NICHTS.`,
         : { data: null };
       const approvers = users.filter((u) => u.notify_service && canApproveAction(u, { kind: a.kind as ActionKind, amount_cents: a.amount_cents, mailbox_owner_id: ownerRes.data?.owner_id ?? null }).allowed);
       for (const u of approvers) {
-        await this.ha.notify(u.notify_service!, "Wartet auf dich", a.summary, [
+        await this.ha.notify(u.notify_service!, sender("koordinator", "Wartet auf dich"), a.summary, [
           { action: `${ACTION_OK}${a.id}`, title: "Freigeben" },
           { action: `${ACTION_NO}${a.id}`, title: "Ablehnen", destructive: true },
         ], `hg-act-${a.id}`);
