@@ -90,3 +90,10 @@ test("Autopilot: frei bis auf Ausnahmen", () => {
   assert.equal(autopilotAllows(cfg, me, { kind: "fritz_reboot", amount_cents: null }, "chat").allowed, true);
   assert.equal(autopilotAllows({ ...cfg, enabled: false }, me, { kind: "send_mail", amount_cents: null }, "chat").allowed, false);
 });
+
+import { mailFoldersFor } from "../dist/core/mail-folders.js";
+test("Mail-Ordner: Auswahl oder alle außer Systemordnern", () => {
+  const folders = [{ path: "INBOX", name: "INBOX" }, { path: "Sent", name: "Sent", special: "\\Sent" }, { path: "Rechnungen", name: "Rechnungen" }, { path: "Spam", name: "Spam", special: "\\Junk" }];
+  assert.deepEqual(mailFoldersFor({ name: "x" }, folders), ["INBOX", "Rechnungen", "Spam"]);
+  assert.deepEqual(mailFoldersFor({ name: "x", watch_folders: ["INBOX", "Weg"] }, folders), ["INBOX"]);
+});

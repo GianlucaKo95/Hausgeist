@@ -106,6 +106,10 @@ struct MailboxForm: View {
     @State private var testResult: String?
     @State private var error: String?
     @State private var busy = false
+    @State private var folders: [MailFolderChoice] = []
+    @State private var selectedFolders: Set<String> = []
+    @State private var foldersChanged = false
+    @State private var foldersError: String?
 
     var body: some View {
         NavigationStack {
@@ -158,6 +162,31 @@ struct MailboxForm: View {
                         Text("Geschäftlich (KoeVen)").tag("business")
                     }
                 }
+                if box != nil {
+                    Section {
+                        if let foldersError {
+                            Text(foldersError).font(.footnote).foregroundStyle(.secondary)
+                        } else if folders.isEmpty {
+                            HStack { Text("Ordner werden geladen …").foregroundStyle(.secondary); Spacer(); ProgressView() }
+                        } else {
+                            ForEach(folders) { f in
+                                Toggle(isOn: Binding(
+                                    get: { selectedFolders.contains(f.path) },
+                                    set: { on in
+                                        if on { selectedFolders.insert(f.path) } else { selectedFolders.remove(f.path) }
+                                        foldersChanged = true
+                                    })) {
+                                    Text(f.path == "INBOX" ? "Posteingang" : f.path)
+                                        .foregroundStyle(f.system ? .secondary : .primary)
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("Ordner, die der Hausgeist liest")
+                    } footer: {
+                        Text("Nur ungelesene Mails in diesen Ordnern landen im Mail-Überblick; Rechnungen und Einladungen werden dort automatisch erkannt. Im Chat kann der Hausgeist auf Nachfrage trotzdem in jeden Ordner schauen.")
+                    }
+                }
                 Section {
                     Button { Task { await test() } } label: {
                         HStack { Text("Verbindung testen"); if busy { Spacer(); ProgressView() } }
@@ -179,6 +208,14 @@ struct MailboxForm: View {
                 }
             }
             .onAppear(perform: fill)
+            .task {
+                guard let box, !AppConfig.isDemo else { return }
+                do {
+                    folders = try await APIClient(auth: auth).mailboxFolders(name: box.name)
+                    selectedFolders = Set(folders.filter(\.selected).map(\.path))
+                    if folders.isEmpty { foldersError = "Keine Ordner gefunden." }
+                } catch { foldersError = "Ordner nicht geladen: \(error.localizedDescription)" }
+            }
             .task {
                 guard people.isEmpty, me.role == "admin" else { return }
                 do { loadedPeople = try await APIClient(auth: auth).people() }
@@ -218,7 +255,8 @@ struct MailboxForm: View {
                     password: password.isEmpty ? nil : password, folder: nil,
                     smtp_host: smtpHost.isEmpty ? nil : smtpHost.trimmingCharacters(in: .whitespaces),
                     smtp_port: smtpHost.isEmpty ? nil : smtpPort, from_name: fromName.isEmpty ? nil : fromName,
-                    owner_id: ownerId.isEmpty ? nil : ownerId, visibility: visibility, scope: scope)
+                    owner_id: ownerId.isEmpty ? nil : ownerId, visibility: visibility, scope: scope,
+                    watch_folders: foldersChanged ? folders.map(\.path).filter { selectedFolders.contains($0) } : nil)
     }
 
     private func test() async {

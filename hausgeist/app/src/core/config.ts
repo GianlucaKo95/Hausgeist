@@ -12,6 +12,8 @@ const Mailbox = z.object({
   smtp_host: z.string().optional(),
   smtp_port: z.number().int().optional(),
   from_name: z.string().optional(),
+  /** Ordner, die der Hausgeist liest (Pfade). Fehlt = alle außer Gesendet, Entwürfe, Papierkorb; leer = keiner. */
+  watch_folders: z.array(z.string()).optional(),
 });
 
 const Calendar = z.object({ name: z.string(), owner: z.string() });

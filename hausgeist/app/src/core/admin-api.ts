@@ -1,3 +1,5 @@
+import { listFolders, type FolderInfo } from "../adapters/mail.js";
+import { mailFoldersFor, skipFolder } from "./mail-folders.js";
 import { sender } from "./agent-names.js";
 import { isoDay } from "./time.js";
 import type { BankSync } from "./banking-sync.js";
@@ -186,6 +188,7 @@ const MailboxBody = z.object({
   smtp_host: z.string().optional(),
   smtp_port: z.number().int().min(1).max(65535).optional(),
   from_name: z.string().optional(),
+  watch_folders: z.array(z.string().max(200)).max(50).optional(),
   owner_id: z.string().uuid().nullable().optional(),
   visibility: z.enum(["private", "shared"]),
   scope: z.enum(["private", "business"]),
@@ -360,6 +363,8 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       const mb: MailboxConfig = {
         name: b.name, host: b.host, port: b.port, tls: b.tls, user: b.user, password,
         folder: b.folder || undefined, smtp_host: b.smtp_host || undefined, smtp_port: b.smtp_port, from_name: b.from_name || undefined,
+        // Ohne Angabe die bisherige Auswahl behalten
+        watch_folders: b.watch_folders ?? existing?.watch_folders,
       };
       const next = [...config.mailboxes.filter((x) => x.name !== original), mb];
       if (original !== b.name) await db().from("mailboxes").update({ name: b.name }).eq("name", original);
@@ -369,6 +374,23 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       await d.settings.update({ mailboxes: next });
       await audit({ agent: "admin", action: "mailbox_saved", level: 1, result: b.name, user_id: user.id });
       json(res, 200, { ok: true });
+      return true;
+    }
+    // Ordner eines Postfachs mit Auswahl (welche der Hausgeist liest)
+    const mbFolders = route.match(/^mailboxes\/(.+)\/folders$/);
+    if (mbFolders && method === "GET") {
+      requireAdult(user);
+      const name = decodeURIComponent(mbFolders[1]);
+      const mb = config.mailboxes.find((x) => x.name === name);
+      if (!mb) throw new HttpError(404, "Postfach nicht gefunden");
+      if (user.role !== "admin") {
+        const { data: own } = await db().from("mailboxes").select("owner_id").eq("name", name).maybeSingle();
+        if (own?.owner_id !== user.id) throw new HttpError(403, "Nur eigene Postfächer.");
+      }
+      let folders: FolderInfo[];
+      try { folders = await listFolders(mb); } catch (e) { throw new HttpError(400, `Ordner nicht lesbar: ${e instanceof Error ? e.message : e}`); }
+      const selected = mailFoldersFor(mb, folders);
+      json(res, 200, { folders: folders.map((f) => ({ path: f.path, name: f.name, system: skipFolder(f), selected: selected.includes(f.path) })), custom: mb.watch_folders !== undefined });
       return true;
     }
     const mbDel = route.match(/^mailboxes\/(.+)$/);

@@ -47,7 +47,11 @@ export class CommunicationAgent {
   start(): void {
     if (this.config.mailboxes.length === 0) log.warn("Keine Postfächer konfiguriert");
     const gen = this.generation;
-    for (const mb of this.config.mailboxes) void this.watch(mb, 1000, gen);
+    for (const mb of this.config.mailboxes) {
+      // Ausgewählte Ordner einzeln überwachen; ohne Auswahl wie bisher den Posteingang
+      const folders = mb.watch_folders ?? [mb.folder || "INBOX"];
+      for (const folder of folders) void this.watch(mb, folder, 1000, gen);
+    }
   }
 
   /** Nach Änderungen in der App: alle Verbindungen schließen und neu aufbauen. */
@@ -68,7 +72,7 @@ export class CommunicationAgent {
     writeFileSync(this.statePath, JSON.stringify(state, null, 2));
   }
 
-  private async watch(mb: MailboxConfig, retryMs: number, gen: number): Promise<void> {
+  private async watch(mb: MailboxConfig, folder: string, retryMs: number, gen: number): Promise<void> {
     if (gen !== this.generation) return;
     const client = new ImapFlow({
       host: mb.host,
@@ -77,7 +81,6 @@ export class CommunicationAgent {
       auth: { user: mb.user, pass: mb.password },
       logger: false,
     });
-    const folder = mb.folder || "INBOX";
     let busy = false;
     let pending = false;
 
@@ -90,7 +93,7 @@ export class CommunicationAgent {
       try {
         do {
           pending = false;
-          await this.fetchNew(client, mb);
+          await this.fetchNew(client, mb, folder);
         } while (pending);
       } catch (e) {
         log.error(`${mb.name}: Abruf fehlgeschlagen`, e);
@@ -106,7 +109,7 @@ export class CommunicationAgent {
       if (gen !== this.generation) return; // bewusst beendet (Neuladen)
       const next = Math.min(retryMs * 2, 300_000);
       log.warn(`${mb.name}: Verbindung beendet, neuer Versuch in ${next / 1000}s`);
-      setTimeout(() => void this.watch(mb, next, gen), next);
+      setTimeout(() => void this.watch(mb, folder, next, gen), next);
     });
     client.on("error", (e: Error) => log.warn(`${mb.name}: IMAP-Fehler`, e));
 
@@ -121,24 +124,28 @@ export class CommunicationAgent {
     }
   }
 
-  private async fetchNew(client: ImapFlow, mb: MailboxConfig): Promise<void> {
+  private async fetchNew(client: ImapFlow, mb: MailboxConfig, folder: string): Promise<void> {
     const box = client.mailbox;
     if (!box) return;
     const state = this.readState();
     const validity = String(box.uidValidity);
-    const entry = state[mb.name];
+    // Posteingang behält den alten Schlüssel (kein erneutes Einlesen nach dem Update)
+    const key = folder === (mb.folder || "INBOX") ? mb.name : `${mb.name}|${folder}`;
+    const entry = state[key];
 
     // Erster Start oder Postfach neu aufgebaut: alte Mails nicht nachverarbeiten.
     if (!entry || entry.uidValidity !== validity) {
-      state[mb.name] = { uidValidity: validity, lastUid: Number(box.uidNext) - 1 };
+      state[key] = { uidValidity: validity, lastUid: Number(box.uidNext) - 1 };
       this.writeState(state);
-      log.info(`${mb.name}: Startpunkt gesetzt, bestehende Mails werden übersprungen`);
+      log.info(`${mb.name} › ${folder}: Startpunkt gesetzt, bestehende Mails werden übersprungen`);
       return;
     }
 
     let lastUid = entry.lastUid;
-    for await (const msg of client.fetch({ uid: `${lastUid + 1}:*` }, { uid: true, source: true }, { uid: true })) {
+    for await (const msg of client.fetch({ uid: `${lastUid + 1}:*` }, { uid: true, source: true, flags: true }, { uid: true })) {
       if (msg.uid <= lastUid || !msg.source) continue;
+      // Nur ungelesene: schon gelesene (z. B. am Handy geöffnet und dann verschoben) überspringen
+      if (msg.flags?.has("\\Seen")) { lastUid = msg.uid; state[key] = { uidValidity: validity, lastUid }; this.writeState(state); continue; }
       try {
         const parsed = await simpleParser(msg.source);
         const pdfs = parsed.attachments
@@ -163,7 +170,7 @@ export class CommunicationAgent {
         log.error(`${mb.name}: Mail ${msg.uid} konnte nicht verarbeitet werden`, e);
       }
       lastUid = msg.uid;
-      state[mb.name] = { uidValidity: validity, lastUid };
+      state[key] = { uidValidity: validity, lastUid };
       this.writeState(state);
     }
   }

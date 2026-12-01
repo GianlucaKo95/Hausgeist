@@ -240,6 +240,17 @@ struct Mailbox: Codable, Identifiable, Hashable {
     var owner_id: String?
     var visibility: String
     var scope: String
+    /// Ordner, die der Hausgeist liest (nil = Auswahl unverändert lassen)
+    var watch_folders: [String]? = nil
+}
+
+/// Ordner eines Postfachs und ob der Hausgeist ihn liest
+struct MailFolderChoice: Decodable, Identifiable, Hashable {
+    var id: String { path }
+    let path: String
+    let name: String
+    let system: Bool
+    let selected: Bool
 }
 
 struct MailboxSave: Encodable {
@@ -539,6 +550,14 @@ extension APIClient {
     func saveMailbox(_ m: MailboxSave) async throws {
         if AppConfig.isDemo { return }
         let _: OK = try await request("api/admin/mailboxes", method: "PUT", body: m)
+    }
+
+    func mailboxFolders(name: String) async throws -> [MailFolderChoice] {
+        if AppConfig.isDemo { return [] }
+        struct R: Decodable { let folders: [MailFolderChoice] }
+        let enc = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? name
+        let r: R = try await request("api/admin/mailboxes/\(enc)/folders")
+        return r.folders
     }
 
     func deleteMailbox(name: String) async throws {
