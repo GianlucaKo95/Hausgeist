@@ -58,6 +58,16 @@ export function blzFromIban(iban: string): string {
  * Die Bank lehnt doppelte Nachrichtennummern ab – die Freigabe in der App kam dann nie an.
  */
 /**
+ * HKTAN Prozess 4 mit Bezug auf ein Geschäftssegment (z. B. HKSPA).
+ * Die Bibliothek setzt bei Prozess 4 immer „HKIDN“ als Bezug, egal was man angibt.
+ */
+function tanFor(version: number, segmentReference: string, segNo: number): unknown {
+  const seg = new fints.HKTAN({ segNo, version, process: "4", segmentReference }) as unknown as { serialize: () => unknown[] };
+  seg.serialize = () => ["4", segmentReference];
+  return seg;
+}
+
+/**
  * HKTAN für die Statusabfrage der App-Freigabe: TAN-Prozess „S“ (FinTS 3.0, Decoupled).
  * Die Bibliothek kann „S“ nicht serialisieren – gleicher Aufbau wie Prozess 2, nur mit „S“.
  */
@@ -184,6 +194,33 @@ export class FinTSProvider implements PaymentProvider {
     const systemIds = this.systemIds;
     // Nach jedem Dialogaufbau die App-Freigabe nach vorn sortieren.
     class Client extends fints.PinTanClient {
+      /** Diese Bank verlangt schon für die Kontenliste (HKSPA) die starke Anmeldung (z. B. apoBank). */
+      private spaNeedsTan = false;
+
+      override async accounts(existing?: Fints.Dialog): Promise<Fints.SEPAAccount[]> {
+        if (!existing && !this.spaNeedsTan) {
+          try {
+            return await super.accounts();
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            if (!/9370|9075|9076|3076/.test(msg)) throw e;
+            this.spaNeedsTan = true; // nochmal, diesmal mit HKTAN zur Kontenliste
+          }
+        }
+        if (existing) return super.accounts(existing);
+        const dialog = this.createDialog();
+        await dialog.sync();
+        await dialog.init();
+        const dd = dialog as unknown as DialogInternals;
+        const segments: unknown[] = [new fints.HKSPA({ segNo: 3 })];
+        if (dd.hktanVersion >= 6) segments.push(tanFor(dd.hktanVersion >= 7 ? 7 : 6, "HKSPA", 4));
+        const response = await dd.send((this as unknown as { createRequest(d: unknown, s: unknown[]): unknown }).createRequest(dialog, segments)) as unknown as { findSegment(c: unknown): { accounts: Fints.SEPAAccount[] } | undefined };
+        await dialog.end();
+        const hispa = response.findSegment(fints.HISPA);
+        if (!hispa) throw new Error("Die Bank hat keine Kontenliste geliefert.");
+        return hispa.accounts;
+      }
+
       override createDialog(cfg?: Fints.DialogConfig) {
         const d = super.createDialog(cfg);
         const dd = d as unknown as DialogInternals;
