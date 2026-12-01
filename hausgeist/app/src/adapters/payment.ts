@@ -131,6 +131,12 @@ export interface BankTestResult {
   tanMethods: string[];
 }
 
+/** Schritt an die Fehlermeldung hängen, damit klar ist, wo die Bank abgelehnt hat. */
+function tagStep(e: unknown, step: string): unknown {
+  if (e instanceof Error && !(e instanceof fints.PinError)) e.message = `${e.message} [Schritt: ${step}]`;
+  return e;
+}
+
 /** Übersetzt Bankfehler in verständliche Sätze. */
 function explain(e: unknown): string {
   if (e instanceof fints.PinError) return "Anmeldename oder PIN falsch.";
@@ -144,7 +150,7 @@ function explain(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
   if (/9078|produkt.{0,20}(nicht|unbekannt|ungültig)|product.{0,20}(not|unknown|invalid)/i.test(msg)) return `Die Bank lehnt die Produkt-ID ab: ${msg}`;
   if (/9391/.test(msg)) return `Die Bank kennt die Kundensystem-ID des Hausgeists nicht (9391). Bitte nach dem Update erneut testen. Originalmeldung: ${msg}`;
-  if (/9370/.test(msg)) return `Die Bank verlangt eine Freigabe, die nicht mitgeschickt wurde (9370). Bitte nach dem Update erneut testen und die Freigabe in der Banking-App bestätigen. Originalmeldung: ${msg}`;
+  if (/9370/.test(msg)) return `Die Bank lehnt die Signatur ab (9370 – falsches oder fehlendes TAN-Verfahren). Originalmeldung: ${msg}`;
   return msg;
 }
 
@@ -183,7 +189,13 @@ export class FinTSProvider implements PaymentProvider {
         const dd = d as unknown as DialogInternals;
         const origSync = dd.sync.bind(d);
         dd.sync = async () => {
-          const r = await origSync();
+          let r: unknown;
+          try { r = await origSync(); }
+          catch (e) { throw tagStep(e, "Synchronisierung"); }
+          // „999“ (Einschritt ohne TAN) neben echten Verfahren: Die Bibliothek signiert dann ALLES mit 999 –
+          // Banken wie die apoBank lehnen das ab (9370 „Anzahl Signaturen unzureichend“). Also weglassen.
+          const real = (d.tanMethods as TanMethodLike[]).filter((m) => m.securityFunction !== "999");
+          if (real.length) (d as unknown as { tanMethods: TanMethodLike[] }).tanMethods = real;
           const known = systemIds.get(systemKey);
           if (known) dd.systemId = known;
           fixDecoupledTiming(d.tanMethods as TanMethodLike[]);
@@ -204,10 +216,16 @@ export class FinTSProvider implements PaymentProvider {
           if (dd.hktanVersion >= 6) {
             segments.push(new fints.HKTAN({ segNo: 5, version: dd.hktanVersion >= 7 ? 7 : 6, process: "4", segmentReference: "HKIDN" }));
           }
-          const response = await dd.send(new fints.Request({
-            blz: dd.blz, name: dd.name, pin: dd.pin, systemId, dialogId: dd.dialogId, msgNo: dd.msgNo,
-            segments, tanMethods: d.tanMethods,
-          } as unknown as ConstructorParameters<typeof fints.Request>[0]));
+          let response: { dialogId: string };
+          try {
+            response = await dd.send(new fints.Request({
+              blz: dd.blz, name: dd.name, pin: dd.pin, systemId, dialogId: dd.dialogId, msgNo: dd.msgNo,
+              segments, tanMethods: d.tanMethods,
+            } as unknown as ConstructorParameters<typeof fints.Request>[0]));
+          } catch (e) {
+            if (e instanceof fints.TanRequiredError) throw e;
+            throw tagStep(e, `Anmeldung (Verfahren ${(d.tanMethods as TanMethodLike[]).map((m) => m.securityFunction).join("/")})`);
+          }
           dd.dialogId = response.dialogId;
           state.tanMethods = d.tanMethods.map((m: TanMethodLike) => m.name ?? m.securityFunction ?? "?");
           return response;
