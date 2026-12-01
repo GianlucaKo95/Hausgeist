@@ -196,6 +196,20 @@ export function fixDecoupledTiming(methods: TanMethodLike[]): void {
 }
 
 /** App-Freigabe vor allen anderen Verfahren, damit niemand eine TAN abtippen muss. */
+/**
+ * Ist die TAN-Anforderung eine App-Freigabe? Die Bibliothek erkennt das nur an 3955/3956/3076.
+ * Die apoBank schickt nur 0030 – obwohl das gewählte Verfahren eine App-Freigabe ist (Push kommt an).
+ * Dann am Verfahren erkennen und als App-Freigabe markieren, damit gewartet statt abgebrochen wird.
+ */
+function markDecoupled(e: Fints.TanRequiredError): boolean {
+  if (e.isDecoupledTan()) return true;
+  const methods = ((e.dialog as unknown as { tanMethods?: TanMethodLike[] } | undefined)?.tanMethods ?? []);
+  const m = methods[0];
+  const looksDecoupled = Boolean(m && (m.decoupledMaxStatusRequests !== undefined || /push|app|bestsign|decoupled|secure ?go|freigabe/i.test(m.name ?? "")));
+  if (looksDecoupled) (e as unknown as { decoupledTanState: string }).decoupledTanState = fints.DecoupledTanState.INITIATED;
+  return looksDecoupled;
+}
+
 export function preferDecoupled<T extends TanMethodLike>(methods: T[]): T[] {
   const score = (m: T) =>
     m.decoupledMaxStatusRequests !== undefined ? 0 : /push|app|bestsign|decoupled|secure ?go/i.test(m.name ?? "") ? 1 : 2;
@@ -312,7 +326,7 @@ export class FinTSProvider implements PaymentProvider {
           } catch (e) {
             // Manche Banken (apoBank) wollen für Umsätze jedes Mal eine Freigabe: im selben Dialog abwarten,
             // die Antwort nach der Freigabe enthält die Umsätze.
-            if (!(e instanceof fints.TanRequiredError) || !e.isDecoupledTan() || !this.hgWait) {
+            if (!(e instanceof fints.TanRequiredError) || !markDecoupled(e) || !this.hgWait) {
               // Offene Dialoge sauber schließen – sonst lehnt die Bank den nächsten Abruf ab (9010)
               if (!(e instanceof fints.TanRequiredError) && !existing) await dialog.end().catch(() => undefined);
               throw e;
@@ -433,7 +447,7 @@ export class FinTSProvider implements PaymentProvider {
         await e.dialog?.end().catch(() => undefined);
         throw new NeedsApprovalError(key ?? "Bank");
       }
-      if (!e.isDecoupledTan()) {
+      if (!markDecoupled(e)) {
         await e.dialog?.end().catch(() => undefined);
         throw new Error(NO_DECOUPLED);
       }
