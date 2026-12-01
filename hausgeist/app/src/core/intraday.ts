@@ -289,6 +289,17 @@ export class IntradayEngine {
     } finally { this.busy = false; }
   }
 
+  private async restoreDay(day: string, cooldownMin: number): Promise<void> {
+    const { data, error } = await db().from("intraday_trades").select("at, symbol, side, price").gte("at", `${day}T00:00:00Z`).lte("at", `${day}T23:59:59Z`).order("at");
+    if (error || !data?.length) return;
+    this.state.trades = data.length;
+    for (const t of data) {
+      const at = Date.parse(t.at as string);
+      if (t.side === "buy") this.state.held[t.symbol] = { entryAt: at, entryPrice: Number(t.price) || 0, peak: Number(t.price) || 0 };
+      else { delete this.state.held[t.symbol]; this.state.cooldown[t.symbol] = at + cooldownMin * 60_000; }
+    }
+  }
+
   private async step(): Promise<void> {
     const clock = await this.alpaca.clock();
     if (!clock.is_open) { this.diag.skipped = "Börse geschlossen"; return; }
@@ -299,7 +310,12 @@ export class IntradayEngine {
     const { rules, version } = active;
     const now = Date.parse(clock.timestamp);
     const day = clock.timestamp.slice(0, 10);
-    if (this.state.day !== day) this.state = { day, trades: 0, halted: null, cooldown: {}, lastBar: {}, held: {} };
+    if (this.state.day !== day) {
+      this.state = { day, trades: 0, halted: null, cooldown: {}, lastBar: {}, held: {} };
+      // Nach einem Neustart (Update) den Tag aus dem Protokoll wiederherstellen – sonst zählt der Zähler
+      // ab 0 (falsche Anzeige, Tageslimit greift nicht) und Haltedauer/Abkühlzeit beginnen neu.
+      await this.restoreDay(day, rules.risk.cooldown_min);
+    }
     if (this.diag.day !== day) Object.assign(this.diag, { day, candles: 0, conditions: rules.entry.map(() => 0), allMet: 0, blocked: {} });
     const block = (why: string) => { this.diag.blocked[why] = (this.diag.blocked[why] ?? 0) + 1; };
 

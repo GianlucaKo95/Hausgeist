@@ -1,8 +1,10 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { AGENT_PERSONAS, agentLabel } from "../core/agent-names.js";
 import { isoDay } from "../core/time.js";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { ok, safe, type ToolContext } from "./context.js";
+import { ok, safe, requireAdult, type ToolContext } from "./context.js";
 import { tuningStores, describeTrigger, type Trigger } from "../core/agent-tuning.js";
 import { entityAllowed } from "../core/checks.js";
 import { parseBerlin, berlinText } from "../core/time.js";
@@ -140,6 +142,39 @@ export function selfTools(ctx: ToolContext) {
 
     tool("remove_agent_adjustment", "Eine Anpassung zurücknehmen (id aus list_agent_adjustments).", { id: z.string().uuid() }, safe(async (a) =>
       ok(tuning.remove(a.id, ctx.user.id, isAdmin) ? "Zurückgenommen" : "Nicht gefunden oder nicht berechtigt"))),
+
+    tool("report_to_developer",
+      "Fehler oder fehlende Fähigkeit am Hausgeist selbst melden, die du mit deinen Werkzeugen nicht beheben kannst (falsche Anzeige, Bug, fehlendes Werkzeug, " +
+      "falsche Berechnung im Code). Legt ein Issue im Hausgeist-Repository an; der Entwickler-Agent arbeitet solche Meldungen jede Nacht ab, " +
+      "baut eine neue Version und meldet sich. Nutze das, statt der Person zu sagen, dass du keinen Code-Zugriff hast. Konkret: was passiert, was erwartet wird, Belege (Werte, Zeiten).",
+      {
+        titel: z.string().min(5).max(120),
+        beschreibung: z.string().min(20).max(4000).describe("Was ist falsch, woran sieht man es (konkrete Werte), was wäre richtig, welches Werkzeug/welche Anzeige"),
+        agent: z.string().max(40).describe("Wer meldet (z. B. Louis)"),
+      },
+      safe(async (a) => {
+        requireAdult(ctx);
+        const body = `${a.beschreibung}\n\n---\nGemeldet von ${a.agent} für ${ctx.user.name}, ${berlinText(new Date())} Uhr. (automatisch aus dem Hausgeist)`;
+        const token = ctx.config.github_token;
+        if (token) {
+          const res = await fetch("https://api.github.com/repos/GianlucaKo95/Hausgeist/issues", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json" },
+            body: JSON.stringify({ title: a.titel, body, labels: ["hausgeist-auto"] }),
+          });
+          if (res.ok) {
+            const j = await res.json() as { number: number; html_url: string };
+            return ok(`Gemeldet als #${j.number} – wird in der nächsten Nacht bearbeitet. Sag ${ctx.user.name}, dass es in Arbeit ist.`);
+          }
+        }
+        // Ohne GitHub-Zugang: auf dem Pi ablegen, der Entwickler holt es sich dort
+        const file = join(ctx.config.dataDir ?? "/data", "developer-reports.json");
+        let list: unknown[] = [];
+        try { list = JSON.parse(readFileSync(file, "utf8")); } catch { /* neu */ }
+        list.push({ at: new Date().toISOString(), title: a.titel, body, user: ctx.user.name });
+        writeFileSync(file, JSON.stringify(list.slice(-100), null, 1));
+        return ok("Auf dem Hausgeist vorgemerkt (kein GitHub-Zugang hinterlegt) – der Entwickler arbeitet es ab.");
+      })),
 
     tool("follow_up_later",
       "Offenen Punkt zum späteren Nachhaken vormerken – ohne festen Auftrag: Die Person will etwas später entscheiden oder Bescheid geben, " +
