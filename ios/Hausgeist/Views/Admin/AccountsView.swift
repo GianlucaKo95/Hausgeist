@@ -29,6 +29,7 @@ struct AccountsView: View {
     @State private var creating = false
     @State private var addingPayee = false
     @State private var banking: BankingModel
+    @State private var overview: BankOverview?
 
     init(me: Me?) {
         self.me = me
@@ -40,27 +41,72 @@ struct AccountsView: View {
             ErrorBanner(text: error)
             Section {
                 ForEach(accounts) { a in
-                    Button { editing = a } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack {
-                                Text(a.label).foregroundStyle(.primary)
-                                if isAdmin && a.holder_id != nil {
-                                    Image(systemName: "lock").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Nur für mich")
+                    let snap = overview?.accounts.first { $0.account_id == a.id }
+                    NavigationLink {
+                        if let snap {
+                            AccountDetailView(account: snap, upcoming: overview?.upcoming ?? [], onEdit: { editing = a }, onRefreshed: { await loadOverview() })
+                        } else {
+                            AccountForm(account: a, meId: me?.id, isAdmin: isAdmin) { await load() }
+                        }
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text(a.label).foregroundStyle(.primary)
+                                    if isAdmin && a.holder_id != nil {
+                                        Image(systemName: "lock").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Nur für mich")
+                                    }
+                                    if a.is_default { Text("Standard").font(.caption2.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 2).background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 4)) }
                                 }
-                                if a.is_default { Text("Standard").font(.caption2.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 2).background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 4)) }
+                                Text("\(bankName(a.bank)) · \(formatIBAN(a.iban))").font(.caption).foregroundStyle(.secondary)
                             }
-                            Text("\(bankName(a.bank)) · \(formatIBAN(a.iban))").font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            if let c = snap?.balance_cents {
+                                Text(euro(c)).monospacedDigit().foregroundStyle(c < 0 ? Color.red : Color.primary)
+                            } else if snap?.status == "freigabe" {
+                                Image(systemName: "exclamationmark.circle").foregroundStyle(.orange).accessibilityLabel("Freigabe nötig")
+                            }
                         }
                     }
+                    .swipeActions { Button("Bearbeiten") { editing = a }.tint(.accentColor) }
                 }
-                .buttonStyle(.plain)
                 Button("Konto hinzufügen", systemImage: "plus") { creating = true }
             } header: {
                 Text(isAdmin ? "Eigene Konten" : "Meine Konten")
             } footer: {
                 Text(isAdmin
-                     ? "Aus diesen Konten schlägt der Hausgeist das passende Zahlerkonto vor. Mit Schloss: nur für dich sichtbar, Zahlungen davon gibst nur du frei."
-                     : "Nur du siehst diese Konten. Zahlungen davon gibst nur du frei.")
+                     ? "Aus diesen Konten schlägt der Hausgeist das passende Zahlerkonto vor. Mit Schloss: nur für dich sichtbar, Zahlungen davon gibst nur du frei. Antippen zeigt die Umsätze."
+                     : "Nur du siehst diese Konten. Zahlungen davon gibst nur du frei. Antippen zeigt die Umsätze.")
+            }
+
+            // Gemeinsame Konten, die man sehen, aber nicht verwalten kann (Nicht-Admins)
+            let shared = (overview?.accounts ?? []).filter { o in !accounts.contains { $0.id == o.account_id } }
+            if !shared.isEmpty {
+                Section("Gemeinsame Konten") {
+                    ForEach(shared) { o in
+                        NavigationLink {
+                            AccountDetailView(account: o, upcoming: overview?.upcoming ?? [], onRefreshed: { await loadOverview() })
+                        } label: {
+                            HStack {
+                                Text(o.label)
+                                Spacer()
+                                if let c = o.balance_cents { Text(euro(c)).monospacedDigit() }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let overview, !overview.recurring.isEmpty {
+                Section {
+                    NavigationLink {
+                        RecurringPaymentsView(items: overview.recurring)
+                    } label: {
+                        LabeledContent("Regelmäßige Zahlungen", value: "\(overview.recurring.count)")
+                    }
+                } footer: {
+                    Text("Der Hausgeist liest Kontostände und Umsätze zweimal täglich (nur lesend) und meldet sich bei doppelten Abbuchungen, Preiserhöhungen, fehlenden Zahlungen oder wenn das Geld für anstehende Abbuchungen knapp wird.")
+                }
             }
 
             OnlineBankingSection(model: banking)
@@ -87,14 +133,19 @@ struct AccountsView: View {
         }
         .navigationTitle(isAdmin ? "Konten & Empfänger" : "Meine Konten")
         .task {
-            banking.onAccountsChanged = { await load() }
-            async let a: Void = load(); async let b: Void = banking.load(auth); _ = await (a, b)
+            banking.onAccountsChanged = { await load(); await loadOverview() }
+            async let a: Void = load(); async let b: Void = banking.load(auth); async let c: Void = loadOverview()
+            _ = await (a, b, c)
         }
-        .refreshable { await load(); await banking.load(auth) }
+        .refreshable { await load(); await banking.load(auth); await loadOverview() }
         .bankingSheets(banking, auth: auth)
         .sheet(item: $editing) { a in AccountForm(account: a, meId: me?.id, isAdmin: isAdmin) { await load() } }
         .sheet(isPresented: $creating) { AccountForm(account: nil, meId: me?.id, isAdmin: isAdmin) { await load() } }
         .sheet(isPresented: $addingPayee) { PayeeForm(accounts: accounts) { await load() } }
+    }
+
+    private func loadOverview() async {
+        overview = try? await APIClient(auth: auth).bankOverview()
     }
 
     private func load() async {

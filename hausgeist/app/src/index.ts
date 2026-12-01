@@ -22,6 +22,7 @@ import { initUploads } from "./core/uploads.js";
 import { SettingsStore } from "./core/settings.js";
 import { HomeAssistant } from "./adapters/homeassistant.js";
 import { ProactiveHub } from "./core/proactive.js";
+import { BankSync } from "./core/banking-sync.js";
 import { AppleAccounts, AppleCalendar, CalendarHub } from "./adapters/calendar.js";
 import { Paperless } from "./adapters/paperless.js";
 import { DryRunProvider, FinTSProvider, SwitchingProvider } from "./adapters/payment.js";
@@ -109,7 +110,8 @@ async function main() {
   let settingsRef: SettingsStore | undefined;
   const saveSettings = async (patch: Record<string, unknown>) => { await settingsRef?.update(patch); };
   const proactive = new ProactiveHub(config.dataDir, () => config.proactive);
-  const base = { config, ha, calendar, paperless, actions, finance, intake, shopping, fritz, pc, positions, tv, alpaca, intraday, saveSettings, proactive };
+  const banking = new BankSync(config, fints);
+  const base = { config, ha, calendar, paperless, actions, finance, intake, shopping, fritz, pc, positions, tv, alpaca, intraday, saveSettings, proactive, banking };
   const master = new MasterAgent(config, base);
   const routines = new Routines(config, ha, base, fints);
   routines.intraday = intraday;
@@ -148,7 +150,7 @@ async function main() {
     if (changed.includes("fritzbox")) fritz.reset();
     if (changed.includes("bring")) bring.reset();
   });
-  startServer(config, master, finance, actions, ha, settings, fints, { fritz, pc, positions, bring, tv, calendar, proactive });
+  startServer(config, master, finance, actions, ha, settings, fints, { fritz, pc, positions, bring, tv, calendar, proactive, banking });
   routines.start();
 
   log.info(`Hausgeist läuft (Zahlungsmodus: ${payments.name})`);

@@ -213,10 +213,29 @@ export class Routines {
       }
       if (now.time >= "15:00" && this.once("nachhaken", now.date)) this.run("nachhaken", () => this.proactive!.collectOpenLoops());
     }
+    // Kontostände und Umsätze: früh (vor Briefing und Mitdenk-Runden) und am späten Nachmittag
+    if (this.base.banking?.enabled) {
+      for (const t of ["06:40", "17:40"]) {
+        if (now.time >= t && this.once(`umsaetze-${t}`, now.date)) this.run("umsaetze", () => this.bankSync());
+      }
+    }
     if (now.time >= "10:15" && this.once("fints", now.date)) this.run("fints", () => this.fintsActivation(now.date));
     if (now.hour !== this.lastHour) {
       this.lastHour = now.hour;
       if (now.hour >= 8 && now.hour <= 20) this.run("freigaben", () => this.staleApprovals());
+    }
+  }
+
+  /** Umsätze lesen und daraus Hinweise ableiten (Zahlung fehlt, Auffälligkeiten, Preiserhöhung, Kontostand knapp). */
+  private async bankSync(): Promise<void> {
+    const hints = await this.base.banking!.syncAll();
+    if (!hints.length || !this.proactive) return;
+    const users = await listUsers();
+    for (const h of hints) {
+      for (const id of h.user_ids) {
+        const u = users.find((x) => x.id === id);
+        if (u) await this.proactive.deliver(u, h.kind, h.key, h.text);
+      }
     }
   }
 

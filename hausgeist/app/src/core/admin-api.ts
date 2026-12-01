@@ -1,3 +1,4 @@
+import type { BankSync } from "./banking-sync.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -31,6 +32,7 @@ export interface AdminDeps {
   fritz: FritzBox;
   pc: WindowsPc;
   bring: BringClient;
+  banking?: BankSync;
   json: Json;
   readBody: ReadBody;
 }
@@ -153,6 +155,7 @@ const SettingsBody = z.object({
   weekly_offers: z.boolean().optional(),
   calendar_insights: z.boolean().optional(),
   proactive: Proactive.optional(),
+  bank_sync: z.boolean().optional(),
   paperless_url: z.string().optional(),
   paperless_token: z.string().optional(),
   payment_mode: z.enum(["dryrun", "fints"]).optional(),
@@ -276,7 +279,7 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
         alpaca: { key_id: config.alpaca.key_id, secret_set: Boolean(config.alpaca.secret) },
         daily_brief: config.daily_brief, evening_check: config.evening_check, mail_triage: config.mail_triage,
         weekly_offers: config.weekly_offers, calendar_insights: config.calendar_insights, mail_check_times: config.mail_check_times,
-        proactive: config.proactive,
+        proactive: config.proactive, bank_sync: config.bank_sync,
         departure_alerts: config.departure_alerts, departure_buffer_min: config.departure_buffer_min, travel_mode: config.travel_mode,
         paperless_url: config.paperless_url, paperless_token_set: Boolean(config.paperless_token),
         push_enabled: Boolean(config.apns_key_id && config.apns_key),
@@ -522,6 +525,61 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       const { error } = await db().from("accounts").delete().eq("id", accRoute[1]);
       if (error) throw new HttpError(409, "Konto wird noch verwendet und kann nicht gelöscht werden.");
       json(res, 200, { ok: true });
+      return true;
+    }
+
+    // ── Kontostände und Umsätze (nur lesend) ─────────────────────────────
+    if (route === "bank/overview" && method === "GET") {
+      requireAdult(user);
+      if (!d.banking) throw new HttpError(404, "Nicht verfügbar");
+      const rows = (await d.banking.accounts()).filter((a) => !a.holder_id || a.holder_id === user.id);
+      const rec = d.banking.recurringFor(user);
+      const soon = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
+      json(res, 200, {
+        enabled: d.banking.enabled,
+        accounts: rows.map((a) => {
+          const s = d.banking!.data.get(a.id);
+          return {
+            account_id: a.id, label: a.label, iban: a.iban, personal: Boolean(a.holder_id),
+            balance_cents: s?.balance?.booked_cents ?? null, available_cents: s?.balance?.available_cents ?? null,
+            fetched_at: s?.fetched_at ?? null, status: s?.status ?? "neu", error: s?.error ?? null,
+          };
+        }),
+        upcoming: rec.filter((r) => r.next_date <= soon).sort((a, b) => a.next_date.localeCompare(b.next_date))
+          .map((r) => ({ name: r.name, amount_cents: r.amount_cents, date: r.next_date, account: r.account, interval: r.interval })),
+        recurring: rec.map((r) => ({ name: r.name, amount_cents: r.amount_cents, previous_cents: r.previous_cents, interval: r.interval, last_date: r.last_date, next_date: r.next_date, account: r.account })),
+      });
+      return true;
+    }
+    if (route === "bank/transactions" && method === "GET") {
+      requireAdult(user);
+      if (!d.banking) throw new HttpError(404, "Nicht verfügbar");
+      const q = new URL(req.url ?? "", "http://x").searchParams;
+      const id = q.get("account") ?? "";
+      const days = Math.min(Math.max(Number(q.get("days") ?? 60) || 60, 1), 400);
+      const s = d.banking.data.get(id);
+      if (!s || (s.holder_id && s.holder_id !== user.id)) throw new HttpError(404, "Konto nicht gefunden");
+      const from = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+      json(res, 200, { transactions: s.transactions.filter((t) => t.date >= from).reverse().slice(0, 500) });
+      return true;
+    }
+    if (route === "bank/refresh" && method === "POST") {
+      requireAdult(user);
+      if (!d.banking?.enabled) throw new HttpError(400, "Für den Umsatzabruf zuerst die FinTS-Produkt-ID unter Konten eintragen.");
+      const body = z.object({ account_id: z.string().uuid() }).parse(await d.readBody(req));
+      const acc = (await d.banking.accounts()).find((a) => a.id === body.account_id);
+      if (!acc || (acc.holder_id && acc.holder_id !== user.id)) throw new HttpError(404, "Konto nicht gefunden");
+      const id = randomUUID();
+      const job: BankJob = { user_id: user.id, status: "running", approval: false, at: Date.now() };
+      bankJobs.set(id, job);
+      const me = (await listUsers()).find((u) => u.id === user.id);
+      d.banking.syncOne(acc, {
+        wait: true,
+        hooks: { onBankApproval: async (text) => { job.approval = true; if (me?.notify_service) await d.ha.notify(me.notify_service, "Banking-App öffnen", `${acc.label}: ${text}`); } },
+      })
+        .then((r) => { job.status = "done"; job.result = { fresh: r.fresh.length, balance_cents: r.snapshot.balance?.booked_cents ?? null }; })
+        .catch((e) => { job.status = "error"; job.error = e instanceof Error ? e.message : String(e); });
+      json(res, 200, { job: id });
       return true;
     }
 

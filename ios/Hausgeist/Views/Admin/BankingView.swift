@@ -9,6 +9,7 @@ import SwiftUI
     var outdated = false
     var productId = ""
     var live = false
+    var bankSync = true
     var editing: BankLogin?
     var adding = false
     var error: String?
@@ -24,6 +25,7 @@ import SwiftUI
                 let s = try await api.adminSettings()
                 productId = s.fints_product_id ?? ""
                 live = s.payment_mode == "fints"
+                bankSync = s.bank_sync ?? true
                 banks = s.banks
                 outdated = s.banks == nil
             } else {
@@ -93,6 +95,9 @@ struct OnlineBankingSection: View {
                 }
                 Button("Bank hinzufügen", systemImage: "plus") { model.adding = true }
                 if model.admin {
+                    Toggle("Umsätze automatisch abrufen", isOn: Binding(
+                        get: { model.bankSync },
+                        set: { on in model.bankSync = on; Task { await save(SettingsPatch(bank_sync: on)) } }))
                     Toggle("Echte Überweisungen", isOn: Binding(
                         get: { model.live },
                         set: { on in

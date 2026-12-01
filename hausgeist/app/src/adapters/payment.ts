@@ -31,6 +31,59 @@ export type TransferResult =
   | { status: "dryrun" }
   | { status: "failed"; error: string };
 
+/** Eine Buchung, vereinheitlicht (Betrag in Cent, Ausgaben negativ). */
+export interface BankTx {
+  id: string;
+  date: string;
+  amount_cents: number;
+  name: string;
+  iban: string;
+  purpose: string;
+  /** Lastschrift (vom Empfänger eingezogen) */
+  debit_order: boolean;
+}
+
+export interface AccountData {
+  balance: { booked_cents: number; available_cents: number | null; currency: string } | null;
+  transactions: BankTx[];
+}
+
+/** Die Bank will für den Abruf eine Freigabe in ihrer App – im Hintergrund nicht abwarten. */
+export class NeedsApprovalError extends Error {
+  constructor(bank: string) { super(`${bank}: Für den Umsatzabruf ist eine Freigabe in der Banking-App nötig.`); }
+}
+
+/** Buchungen aus MT940 vereinheitlichen; stabile ID aus Datum, Betrag, Gegenpartei und Verwendungszweck. */
+export function normalizeStatements(iban: string, statements: Fints.Statement[]): BankTx[] {
+  const out: BankTx[] = [];
+  const seen = new Map<string, number>();
+  for (const st of statements) {
+    for (const t of st.transactions) {
+      const d = t.descriptionStructured;
+      const ref = d?.reference as { raw?: string; text?: string } | undefined;
+      const purpose = (ref?.raw ?? d?.text ?? t.description ?? "").replace(/\s+/g, " ").trim();
+      const name = (d?.name ?? "").replace(/\s+/g, " ").trim();
+      const cents = Math.round(t.amount * 100) * (t.isExpense ? -1 : 1);
+      const date = String(t.entryDate || t.valueDate).slice(0, 10);
+      const base = `${iban}|${date}|${cents}|${name}|${purpose.slice(0, 80)}`;
+      const n = (seen.get(base) ?? 0) + 1; // gleiche Buchung zweimal am Tag → eigene IDs
+      seen.set(base, n);
+      out.push({
+        id: hashId(`${base}|${n}`), date, amount_cents: cents, name, iban: (d?.iban ?? "").replace(/\s+/g, ""),
+        purpose: purpose.slice(0, 300),
+        debit_order: /lastschrift|einzug|direct debit/i.test(`${d?.text ?? ""} ${t.description ?? ""}`) || ["105", "106", "107", "005", "006"].includes(String(t.code ?? "").replace(/\D/g, "").slice(-3)),
+      });
+    }
+  }
+  return out;
+}
+
+function hashId(s: string): string {
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (let i = 0; i < s.length; i++) { h1 = Math.imul(h1 ^ s.charCodeAt(i), 16777619); h2 = Math.imul(h2 ^ s.charCodeAt(i), 2246822519); }
+  return (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0");
+}
+
 export interface PaymentProvider {
   readonly name: string;
   transfer(order: TransferOrder, hooks?: TransferHooks): Promise<TransferResult>;
@@ -295,11 +348,12 @@ export class FinTSProvider implements PaymentProvider {
     };
   }
 
-  /** Führt op aus; verlangt die Bank eine App-Freigabe, wird darauf gewartet. */
+  /** Führt op aus; verlangt die Bank eine App-Freigabe, wird darauf gewartet (außer wait: false). */
   private async withApproval<T>(
     client: Fints.PinTanClient,
     op: () => Promise<T>,
     hooks?: TransferHooks,
+    wait = true,
   ): Promise<{ value: T } | { confirmed: true }> {
     const key = (client as unknown as { hgSystemKey?: string }).hgSystemKey;
     try {
@@ -309,6 +363,10 @@ export class FinTSProvider implements PaymentProvider {
         // Bank kennt die gemerkte ID nicht mehr → beim nächsten Versuch neu anmelden
         if (key && /9391/.test(e instanceof Error ? e.message : String(e))) this.systemIds.forget(key);
         throw e;
+      }
+      if (!wait) {
+        await e.dialog?.end().catch(() => undefined);
+        throw new NeedsApprovalError(key ?? "Bank");
       }
       if (!e.isDecoupledTan()) {
         await e.dialog?.end().catch(() => undefined);
@@ -320,6 +378,49 @@ export class FinTSProvider implements PaymentProvider {
       if (key && approvedId && approvedId !== "0") this.systemIds.set(key, approvedId);
       await e.dialog?.end().catch(() => undefined);
       return { confirmed: true };
+    }
+  }
+
+  /** Erst versuchen, bei Freigabe warten (wait) und danach erneut abrufen. */
+  private async twice<T>(client: Fints.PinTanClient, op: () => Promise<T>, hooks: TransferHooks | undefined, wait: boolean, what: string): Promise<T> {
+    const first = await this.withApproval(client, op, hooks, wait);
+    if ("value" in first) return first.value;
+    const second = await this.withApproval(client, op, hooks, wait);
+    if ("value" in second) return second.value;
+    throw new Error(`Die Bank hat nach der Freigabe keine ${what} geliefert.`);
+  }
+
+  /**
+   * Kontostand und Umsätze lesen (nur lesend). wait: false = im Hintergrund – verlangt die Bank eine
+   * Freigabe, kommt NeedsApprovalError statt einer Mitteilung.
+   */
+  async accountData(bank: BankKey, iban: string, from: Date, opts: { wait?: boolean; hooks?: TransferHooks } = {}): Promise<AccountData> {
+    const wait = opts.wait ?? false;
+    try {
+      const { client } = this.client(bank, blzFromIban(iban));
+      const list = await this.twice(client, () => client.accounts(), opts.hooks, wait, "Konten");
+      const clean = iban.replace(/\s+/g, "").toUpperCase();
+      const account = list.find((a) => a.iban.replace(/\s+/g, "").toUpperCase() === clean);
+      if (!account) throw new Error(`Das Konto ${clean} ist in diesem Bankzugang nicht freigeschaltet.`);
+      const statements = await this.twice(client, () => client.statements(account, from, new Date()), opts.hooks, wait, "Umsätze");
+      let balance: AccountData["balance"] = null;
+      try {
+        const b = await this.twice(client, () => client.balance(account), opts.hooks, wait, "Kontostand");
+        balance = {
+          booked_cents: Math.round(b.bookedBalance * 100),
+          available_cents: Number.isFinite(b.availableBalance) ? Math.round(b.availableBalance * 100) : null,
+          currency: b.currency || "EUR",
+        };
+      } catch (e) {
+        if (e instanceof NeedsApprovalError) throw e;
+        // Saldo aus dem Kontoauszug, wenn die Bank keinen eigenen Saldoabruf anbietet
+        const last = [...statements].reverse().find((s) => s.closingBalance);
+        if (last?.closingBalance) balance = { booked_cents: Math.round(last.closingBalance.value * 100) * (last.closingBalance.isCredit ? 1 : -1), available_cents: null, currency: last.closingBalance.currency || "EUR" };
+      }
+      return { balance, transactions: normalizeStatements(clean, statements) };
+    } catch (e) {
+      if (e instanceof NeedsApprovalError) throw new NeedsApprovalError(bankInfo(this.config, bank).name);
+      throw new Error(explain(e));
     }
   }
 

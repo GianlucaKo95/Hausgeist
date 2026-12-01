@@ -1,3 +1,4 @@
+import type { BankSync } from "../core/banking-sync.js";
 import type { ProactiveHub } from "../core/proactive.js";
 import type { AlpacaPaper } from "../adapters/alpaca.js";
 import type { IntradayEngine } from "../core/intraday.js";
@@ -35,6 +36,8 @@ export interface ToolContext {
   shopping: ShoppingList;
   /** Proaktive Hinweise: Rückmeldungen, Abbestellen, Nachhaken. */
   proactive?: ProactiveHub;
+  /** Kontostände und Umsätze (nur lesend). */
+  banking?: BankSync;
   /** Die Person, für die der Master-Agent gerade arbeitet. */
   user: AppUser;
 }

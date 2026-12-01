@@ -112,6 +112,8 @@ export const Options = z.object({
   departure_buffer_min: z.number().int().min(0).max(60).default(10),
   travel_mode: z.enum(["car", "bike", "foot"]).default("car"),
   proactive: Proactive.default(() => Proactive.parse({})),
+  /** Kontostände und Umsätze zweimal täglich lesend abrufen (für Abgleich, Abos, Kontostand-Warnung). */
+  bank_sync: z.boolean().default(true),
   evening_check: z.string().regex(/^(([01]\d|2[0-3]):[0-5]\d)?$/, "evening_check im Format HH:MM").default("18:00"),
   ha_entities: z.array(z.string()).default([]),
   bring_lists: z.array(BringList).default([]),
@@ -179,6 +181,7 @@ export const AppSettings = z.object({
   departure_buffer_min: z.number().int().min(0).max(60),
   travel_mode: z.enum(["car", "bike", "foot"]),
   proactive: Proactive,
+  bank_sync: z.boolean(),
   paperless_url: z.string(),
   paperless_token: z.string(),
 }).partial();

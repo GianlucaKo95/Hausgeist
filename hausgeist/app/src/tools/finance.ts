@@ -6,8 +6,98 @@ import { randomUUID } from "node:crypto";
 import { formatEuro, isValidIban, normalizeIban } from "../core/checks.js";
 import { ok, safe, requireAdult, requireAdmin, type ToolContext } from "./context.js";
 
+const euro = (c: number) => formatEuro(c);
+
 export function financeTools(ctx: ToolContext) {
+  const banking = ctx.banking;
+  /** Nur Konten, die die Person sehen darf (gemeinsame + eigene). */
+  const pickAccounts = (name?: string) => {
+    if (!banking) throw new Error("Umsätze sind auf diesem Hausgeist nicht verfügbar.");
+    const all = banking.snapshotsFor(ctx.user);
+    if (!name) return all;
+    const n = name.toLowerCase();
+    const hit = all.filter((s) => s.label.toLowerCase().includes(n) || s.iban.endsWith(n.replace(/\s+/g, "")));
+    if (!hit.length) throw new Error(`Kein Konto „${name}“ gefunden. Verfügbar: ${all.map((s) => s.label).join(", ") || "keine"}`);
+    return hit;
+  };
   return [
+    tool("bank_overview", "Kontostände aller Konten, die die Person sehen darf, mit Stand des letzten Abrufs und anstehenden regelmäßigen Abbuchungen (14 Tage).", {}, safe(async () => {
+      requireAdult(ctx);
+      const snaps = pickAccounts();
+      if (!snaps.length) return ok("Noch keine Umsätze abgerufen – refresh_bank_data nutzen (oder Bankzugang/Produkt-ID fehlt).");
+      const soon = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
+      const rec = banking!.recurringFor(ctx.user);
+      return ok(snaps.map((s) => ({
+        konto: s.label, iban_ende: s.iban.slice(-4), persoenlich: Boolean(s.holder_id),
+        kontostand: s.balance ? euro(s.balance.booked_cents) : "unbekannt",
+        verfuegbar: s.balance?.available_cents != null ? euro(s.balance.available_cents) : undefined,
+        stand: s.fetched_at, status: s.status === "ok" ? "aktuell" : s.status === "freigabe" ? "Bank will Freigabe – refresh_bank_data" : s.error,
+        anstehend: rec.filter((r) => r.account_id === s.account_id && r.next_date <= soon).map((r) => `${r.next_date}: ${r.name} ${formatEuro(r.amount_cents)}`),
+      })));
+    })),
+
+    tool("bank_transactions", "Umsätze durchsuchen (Buchungen der letzten bis zu 400 Tage, Stand letzter Abruf). Beträge: Ausgaben negativ.", {
+      konto: z.string().optional().describe("Teil des Kontonamens oder letzte IBAN-Stellen"),
+      suche: z.string().optional().describe("Text in Empfänger/Absender oder Verwendungszweck"),
+      von: z.string().optional().describe("JJJJ-MM-TT, Standard: vor 30 Tagen"),
+      bis: z.string().optional(),
+      nur: z.enum(["ausgaben", "eingaenge", "alle"]).default("alle"),
+      min_euro: z.number().optional().describe("Mindestbetrag (Betrag ohne Vorzeichen)"),
+      limit: z.number().int().min(1).max(200).default(50),
+    }, safe(async (a) => {
+      requireAdult(ctx);
+      const from = a.von ?? new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+      const q = a.suche?.toLowerCase();
+      const rows = pickAccounts(a.konto).flatMap((s) => s.transactions.map((t) => ({ ...t, konto: s.label })))
+        .filter((t) => t.date >= from && (!a.bis || t.date <= a.bis))
+        .filter((t) => a.nur === "alle" || (a.nur === "ausgaben" ? t.amount_cents < 0 : t.amount_cents > 0))
+        .filter((t) => !a.min_euro || Math.abs(t.amount_cents) >= a.min_euro * 100)
+        .filter((t) => !q || `${t.name} ${t.purpose}`.toLowerCase().includes(q))
+        .sort((x, y) => y.date.localeCompare(x.date));
+      const sum = rows.reduce((s, t) => s + t.amount_cents, 0);
+      return ok({
+        anzahl: rows.length, summe: euro(sum),
+        buchungen: rows.slice(0, a.limit).map((t) => ({ datum: t.date, betrag: euro(t.amount_cents), name: t.name || undefined, zweck: t.purpose.slice(0, 140) || undefined, lastschrift: t.debit_order || undefined, konto: t.konto })),
+      });
+    })),
+
+    tool("recurring_payments", "Regelmäßige Abbuchungen (Abos, Verträge, Versicherungen, Miete) aus den Umsätzen – mit Rhythmus, letztem und nächstem Termin und Preisänderungen.", {}, safe(async () => {
+      requireAdult(ctx);
+      if (!banking) return ok("Umsätze sind auf diesem Hausgeist nicht verfügbar.");
+      const list = banking.recurringFor(ctx.user);
+      const monthly = list.reduce((s, r) => s + r.amount_cents * (r.interval === "monatlich" ? 1 : r.interval === "wöchentlich" ? 4.33 : r.interval === "vierteljährlich" ? 1 / 3 : 1 / 12), 0);
+      return ok({
+        pro_monat_gesamt: formatEuro(Math.round(monthly)),
+        zahlungen: list.map((r) => ({
+          name: r.name, betrag: formatEuro(r.amount_cents), rhythmus: r.interval, zuletzt: r.last_date, naechste: r.next_date, konto: r.account,
+          vorher: r.previous_cents !== null && r.previous_cents !== r.amount_cents ? formatEuro(r.previous_cents) : undefined,
+        })),
+      });
+    })),
+
+    tool("refresh_bank_data", "Kontostände und Umsätze jetzt bei der Bank abrufen. Verlangt die Bank eine Freigabe, bekommt die Person eine Mitteilung und hat 10 Minuten Zeit in der Banking-App.", {
+      konto: z.string().optional(),
+    }, safe(async (a) => {
+      requireAdult(ctx);
+      if (!banking?.enabled) return ok("Umsatzabruf ist aus oder die FinTS-Produkt-ID fehlt (Verwaltung → Konten).");
+      const rows = (await banking.accounts()).filter((r) => (!r.holder_id || r.holder_id === ctx.user.id))
+        .filter((r) => !a.konto || r.label.toLowerCase().includes(a.konto.toLowerCase()) || r.iban.endsWith(a.konto.replace(/\s+/g, "")));
+      if (!rows.length) return ok("Kein passendes Konto.");
+      const out: string[] = [];
+      for (const r of rows) {
+        try {
+          const { fresh, snapshot } = await banking.syncOne(r, {
+            wait: true,
+            hooks: { onBankApproval: async (text) => { if (ctx.user.notify_service) await ctx.ha.notify(ctx.user.notify_service, "Banking-App öffnen", `${r.label}: ${text}`); } },
+          });
+          out.push(`${r.label}: ${snapshot.balance ? euro(snapshot.balance.booked_cents) : "Kontostand unbekannt"}, ${fresh.length} neue Buchungen`);
+        } catch (e) {
+          out.push(`${r.label}: ${e instanceof Error ? e.message : e}`);
+        }
+      }
+      return ok(out.join("\n"));
+    })),
+
     tool("list_invoices", "Rechnungen auflisten, optional nach Status und Zeitraum.", {
       status: z.enum(["pending_approval", "approved", "rejected", "paying", "paid", "failed", "needs_review"]).optional(),
       since: z.string().optional().describe("Datum JJJJ-MM-TT"),

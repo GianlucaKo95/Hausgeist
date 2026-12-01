@@ -125,6 +125,7 @@ Prüfe kurz und gezielt (höchstens 6 Werkzeug-Aufrufe), was in den nächsten ~3
 - Termine (${u.name} und gemeinsam): Vorbereitung, Fahrt, Kollisionen, Dinge mitnehmen
 - Wetter in Verbindung mit Plänen (Regen, Frost, Hitze, Sturm)
 - Fristen, offene Rechnungen/Freigaben, wichtige ungelesene Mails
+- Geld (über finance: bank_overview, bank_transactions): erwartete Eingänge, auf die man wartet, Rückerstattungen, Ausgaben, die aus dem Rahmen fallen – Kontostand-Warnungen, doppelte Abbuchungen und Preiserhöhungen meldet ein eigener Abgleich, die nicht wiederholen
 - Haus und Auto (Ladestand vor Fahrten, Geräte, Energie), Einkaufsliste
 ${due.length ? `\nNachhaken – das ist offen geblieben, prüf den Stand und greif es auf, wenn es noch aktuell ist:\n${due.map((f) => `- ${f.about}`).join("\n")}\n` : ""}
 ${already.length ? `Heute schon von dir aus gemeldet (nicht wiederholen):\n${already.map((h) => `- [${h.kind}] ${h.text.slice(0, 140)}`).join("\n")}\n` : ""}${learning ? `Rückmeldungen von ${u.name} zu früheren Hinweisen – richte dich danach:\n${learning}\n` : ""}

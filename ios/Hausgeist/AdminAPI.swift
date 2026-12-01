@@ -76,6 +76,43 @@ struct AdminSettings: Codable {
     var pcs: [PcConfig]?
     var alpaca: AlpacaInfo?
     var proactive: ProactiveSettings?
+    var bank_sync: Bool?
+}
+
+/// Kontostände und Umsätze (vom Hausgeist zweimal täglich gelesen).
+struct BankOverview: Decodable {
+    struct Account: Decodable, Identifiable, Hashable {
+        var id: String { account_id }
+        let account_id: String
+        let label: String
+        let iban: String
+        let personal: Bool
+        let balance_cents: Int?
+        let available_cents: Int?
+        let fetched_at: String?
+        let status: String
+        let error: String?
+    }
+    struct Upcoming: Decodable, Hashable {
+        let name: String; let amount_cents: Int; let date: String; let account: String; let interval: String
+    }
+    struct Recurring: Decodable, Hashable {
+        let name: String; let amount_cents: Int; let previous_cents: Int?; let interval: String
+        let last_date: String; let next_date: String; let account: String
+    }
+    let enabled: Bool
+    let accounts: [Account]
+    let upcoming: [Upcoming]
+    let recurring: [Recurring]
+}
+
+struct BankTx: Decodable, Identifiable, Hashable {
+    let id: String
+    let date: String
+    let amount_cents: Int
+    let name: String
+    let purpose: String
+    let debit_order: Bool
 }
 
 /// Von sich aus melden: Mitdenk-Runden, Hinweise, Nachhaken – mit Tagesbudget und Nachtruhe.
@@ -177,6 +214,7 @@ struct SettingsPatch: Encodable {
     var pcs: [PcConfig]?
     var alpaca: AlpacaSave?
     var proactive: ProactiveSettings?
+    var bank_sync: Bool?
 }
 
 struct Mailbox: Codable, Identifiable, Hashable {
@@ -407,6 +445,42 @@ extension APIClient {
             }
         }
         throw APIError.http(408, "Der Test dauert ungewöhnlich lange – bitte später erneut versuchen")
+    }
+
+    func bankOverview() async throws -> BankOverview {
+        if AppConfig.isDemo { return BankOverview(enabled: true, accounts: [], upcoming: [], recurring: []) }
+        return try await request("api/admin/bank/overview")
+    }
+
+    func bankTransactions(account: String, days: Int = 90) async throws -> [BankTx] {
+        if AppConfig.isDemo { return [] }
+        struct R: Decodable { let transactions: [BankTx] }
+        let r: R = try await request("api/admin/bank/transactions?account=\(account)&days=\(days)")
+        return r.transactions
+    }
+
+    /// Umsätze jetzt abrufen (läuft auf dem Hausgeist; bei Bedarf Freigabe in der Banking-App).
+    func refreshBank(account: String, onApproval: (@MainActor () -> Void)? = nil) async throws -> Int {
+        if AppConfig.isDemo { return 0 }
+        struct Body: Encodable { let account_id: String }
+        struct Started: Decodable { let job: String }
+        struct Result: Decodable { let fresh: Int }
+        struct JobState: Decodable { let status: String; let approval: Bool; let result: Result?; let error: String? }
+        let started: Started = try await request("api/admin/bank/refresh", method: "POST", body: Body(account_id: account))
+        var announced = false
+        for _ in 0..<400 {
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            let state: JobState
+            do { state = try await request("api/admin/banks/test-jobs/\(started.job)") }
+            catch APIError.offline { continue }
+            if state.approval && !announced { announced = true; await onApproval?() }
+            switch state.status {
+            case "done": return state.result?.fresh ?? 0
+            case "error": throw APIError.http(400, state.error ?? "Abruf fehlgeschlagen")
+            default: continue
+            }
+        }
+        throw APIError.http(408, "Der Abruf dauert ungewöhnlich lange – bitte später erneut versuchen")
     }
 
     struct EnergyDetection: Decodable { let pick: EnergySensors; let fromDashboard: Bool }
