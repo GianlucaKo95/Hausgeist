@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "./config.js";
 import { audit } from "./db.js";
+import { backgroundSlot } from "./agent-slots.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyTool = SdkMcpToolDefinition<any>;
@@ -12,6 +13,14 @@ type AnyTool = SdkMcpToolDefinition<any>;
  * Angebote). Bekommt nur die übergebenen Werkzeuge, keine Sitzung.
  */
 export async function runMiniAgent(
+  config: Config,
+  opts: { system: string; prompt: string; tools?: AnyTool[]; web?: boolean; maxTurns?: number; light?: boolean; label?: string },
+): Promise<string> {
+  // Nacheinander statt gleichzeitig – sonst reicht der Speicher auf dem Pi nicht
+  return backgroundSlot(opts.label ?? "Routine", () => runNow(config, opts));
+}
+
+async function runNow(
   config: Config,
   opts: { system: string; prompt: string; tools?: AnyTool[]; web?: boolean; maxTurns?: number; light?: boolean; label?: string },
 ): Promise<string> {

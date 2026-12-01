@@ -11,6 +11,7 @@ import { Travel, whereIs, zoneEdge, leaveAt, isOnlineLocation, distanceM, normZo
 import { blzFromIban, type FinTSProvider } from "../adapters/payment.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { freemem } from "node:os";
 import type { Config } from "./config.js";
 import { db, listUsers, audit } from "./db.js";
 import { formatEuro, entityAllowed, isSensitiveTarget, ONLY_IF_KEY, approversFor, canApproveAction, type AppUser, type ActionKind } from "./checks.js";
@@ -30,6 +31,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { ACTION_APPROVE, ACTION_REJECT } from "../agents/finance.js";
 import { ACTION_OK, ACTION_NO } from "./actions.js";
 import { logger } from "./log.js";
+import { backgroundSlot } from "./agent-slots.js";
 import { isoDay, clockTime } from "./time.js";
 import { ProactiveRoutines } from "./proactive-routines.js";
 
@@ -109,6 +111,7 @@ export class Routines {
   private readonly llm: Anthropic;
   private readonly proactive?: ProactiveRoutines;
   private lastHintCheck = 0;
+  private lastMemCheck = 0;
 
   constructor(
     private readonly config: Config,
@@ -164,6 +167,12 @@ export class Routines {
     if (this.dbWatch && Date.now() - this.lastDbCheck >= 60_000) {
       this.lastDbCheck = Date.now();
       void this.dbWatch.check().catch(() => undefined);
+    }
+    // Speicher im Blick behalten: wird es knapp, steht es im Log (vor einem „Killed“)
+    if (Date.now() - this.lastMemCheck >= 5 * 60_000) {
+      this.lastMemCheck = Date.now();
+      const free = Math.round(freemem() / 1_048_576), rss = Math.round(process.memoryUsage().rss / 1_048_576);
+      if (free < 250) log.warn(`Speicher knapp: ${free} MB frei auf dem Pi, Hausgeist belegt ${rss} MB`);
     }
     this.run("erinnerungen", () => this.reminders());
     this.run("wecker", () => this.wakeups());
@@ -452,7 +461,7 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
       conv = await this.convs.createFor(u.id);
       const c = conv;
       const used: string[] = [w.agent];
-      const reply = (await this.master.chat(u, prompt, [], { id: null, save: (sid) => this.convs!.setSession(c, sid) }, { onAgent: (a) => used.push(a) })).trim();
+      const reply = (await backgroundSlot(`Wecker ${u.name}`, () => this.master!.chat(u, prompt, [], { id: null, save: (sid) => this.convs!.setSession(c, sid) }, { onAgent: (a) => used.push(a) }))).trim();
       if (!reply || /^nichts\.?$/i.test(reply)) {
         await this.convs.remove(c.id, u.id);
         log.info(`Wecker für ${u.name}: nichts zu melden`);
