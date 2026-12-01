@@ -9,6 +9,16 @@ import { logger } from "../core/log.js";
 const log = logger("payment");
 const require = createRequire(import.meta.url);
 const fints = require("fints-lib") as typeof Fints;
+// Bild-/Flicker-Daten einer TAN-Abfrage (HHD_UC) tolerant lesen: Die apoBank schickt dort Daten, die nicht
+// dem Matrix-Format entsprechen – die Bibliothek las dann über das Pufferende hinaus
+// („Attempt to access memory outside buffer bounds“) und brach den ganzen Abruf ab, statt die Freigabe anzufordern.
+{
+  const parse = require(require.resolve("fints-lib/dist/parse.js")) as { Parse: { challengeHhdUc(s: unknown): [string, Buffer] } };
+  const orig = parse.Parse.challengeHhdUc.bind(parse.Parse);
+  parse.Parse.challengeHhdUc = (s: unknown) => {
+    try { return orig(s); } catch { return ["", Buffer.alloc(0)]; }
+  };
+}
 // MT940-Leser aus dem Umfeld von fints-lib (gleiche Version wie dort)
 const mt940 = require(require.resolve("mt940-js", { paths: [require.resolve("fints-lib")] })) as { read(b: Buffer): Promise<Fints.Statement[]> };
 
@@ -302,7 +312,11 @@ export class FinTSProvider implements PaymentProvider {
           } catch (e) {
             // Manche Banken (apoBank) wollen für Umsätze jedes Mal eine Freigabe: im selben Dialog abwarten,
             // die Antwort nach der Freigabe enthält die Umsätze.
-            if (!(e instanceof fints.TanRequiredError) || !e.isDecoupledTan() || !this.hgWait) throw e;
+            if (!(e instanceof fints.TanRequiredError) || !e.isDecoupledTan() || !this.hgWait) {
+              // Offene Dialoge sauber schließen – sonst lehnt die Bank den nächsten Abruf ab (9010)
+              if (!(e instanceof fints.TanRequiredError) && !existing) await dialog.end().catch(() => undefined);
+              throw e;
+            }
             await this.hgHooks?.onBankApproval?.(e.challengeText || "Bitte in der Banking-App freigeben.");
             response = await this.handleDecoupledTanChallenge(e) as unknown as Resp;
             const approvedId = (e.dialog as unknown as { systemId?: string } | undefined)?.systemId;
@@ -446,6 +460,18 @@ export class FinTSProvider implements PaymentProvider {
    * Freigabe, kommt NeedsApprovalError statt einer Mitteilung.
    */
   async accountData(bank: BankKey, iban: string, from: Date, opts: { wait?: boolean; hooks?: TransferHooks } = {}): Promise<AccountData> {
+    try {
+      return await this.accountDataOnce(bank, iban, from, opts);
+    } catch (e) {
+      // Bank weist einen Dialog als fehlerhaft ab (oft ein noch offener alter Dialog): kurz warten, einmal neu
+      if (e instanceof NeedsApprovalError || !/9010|9800/.test(e instanceof Error ? e.message : String(e))) throw e;
+      log.warn(`Umsatzabruf ${bankInfo(this.config, bank).name}: ${e instanceof Error ? e.message : e} – neuer Versuch in 5 s`);
+      await new Promise((r) => setTimeout(r, 5_000));
+      return this.accountDataOnce(bank, iban, from, opts);
+    }
+  }
+
+  private async accountDataOnce(bank: BankKey, iban: string, from: Date, opts: { wait?: boolean; hooks?: TransferHooks }): Promise<AccountData> {
     const wait = opts.wait ?? false;
     try {
       const { client } = this.client(bank, blzFromIban(iban));
