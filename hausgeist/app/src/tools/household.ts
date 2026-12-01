@@ -34,7 +34,8 @@ export function householdTools(ctx: ToolContext) {
         throw new Error("Domain und entity_id passen nicht zusammen");
       if (isSensitiveTarget(a.domain, a.entity_id)) {
         const r = await ctx.actions.request("ha_service", { domain: a.domain, service: a.service, entity_id: a.entity_id, data: a.data ?? {} },
-          { agent: "household", summary: `${a.domain}.${a.service} → ${a.entity_id}`, requestedBy: ctx.user });
+          { agent: "household", summary: `${a.domain}.${a.service} → ${a.entity_id}`, requestedBy: ctx.user, origin: ctx.origin });
+        if (r.executed) return ok({ status: "Erledigt (Autopilot, ohne Freigabe)", ergebnis: r.executed });
         return ok({ status: "Sicherheitsrelevant – Freigabe angefragt", an: r.approvers });
       }
       await ctx.ha.callService(a.domain, a.service, { entity_id: a.entity_id, ...(a.data ?? {}) });

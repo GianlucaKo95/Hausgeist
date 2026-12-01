@@ -72,3 +72,21 @@ test("Alle Werkzeuge lassen sich als MCP-Server registrieren", () => {
   }
   assert.ok(count >= 80, `nur ${count} Werkzeuge`);
 });
+
+import { autopilotAllows } from "../dist/core/checks.js";
+test("Autopilot: frei bis auf Ausnahmen", () => {
+  const cfg = { enabled: true, purchase_limit_eur: 100 };
+  const me = { id: "a", name: "Luca", role: "admin", approval_limit_cents: 1_000_000 };
+  assert.equal(autopilotAllows(cfg, me, { kind: "send_mail", amount_cents: null }, "chat").allowed, true);
+  assert.equal(autopilotAllows(cfg, me, { kind: "send_mail", amount_cents: null }, "routine").allowed, false);
+  assert.equal(autopilotAllows(cfg, me, { kind: "send_mail", amount_cents: null }, undefined).allowed, false);
+  assert.equal(autopilotAllows(cfg, me, { kind: "order", amount_cents: 9_999 }, "wakeup").allowed, true);
+  assert.equal(autopilotAllows(cfg, me, { kind: "order", amount_cents: 10_001 }, "chat").allowed, false);
+  assert.equal(autopilotAllows(cfg, me, { kind: "pc_command", amount_cents: null }, "chat").allowed, false);
+  assert.equal(autopilotAllows(cfg, me, { kind: "ha_service", amount_cents: null, domain: "lock", entity_id: "lock.haustuer" }, "chat").allowed, false);
+  assert.equal(autopilotAllows(cfg, me, { kind: "ha_service", amount_cents: null, domain: "switch", entity_id: "switch.mg5_window_driver" }, "chat").allowed, false);
+  assert.equal(autopilotAllows(cfg, me, { kind: "ha_service", amount_cents: null, domain: "switch", entity_id: "switch.mg5_boot_lock" }, "chat").allowed, false);
+  assert.equal(autopilotAllows(cfg, me, { kind: "ha_service", amount_cents: null, domain: "cover", entity_id: "cover.rollladen_wohnzimmer" }, "chat").allowed, true);
+  assert.equal(autopilotAllows(cfg, me, { kind: "fritz_reboot", amount_cents: null }, "chat").allowed, true);
+  assert.equal(autopilotAllows({ ...cfg, enabled: false }, me, { kind: "send_mail", amount_cents: null }, "chat").allowed, false);
+});

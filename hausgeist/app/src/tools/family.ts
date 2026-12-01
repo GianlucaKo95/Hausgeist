@@ -156,7 +156,8 @@ export function familyTools(ctx: ToolContext) {
         return ok(`Termin „${a.title}“ eingetragen`);
       }
       const when = new Date(a.start).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" });
-      const r = await ctx.actions.request("calendar_event", ev, { agent: "family", summary: `${a.title}\n${when} in „${a.calendar}“`, requestedBy: ctx.user });
+      const r = await ctx.actions.request("calendar_event", ev, { agent: "family", summary: `${a.title}\n${when} in „${a.calendar}“`, requestedBy: ctx.user, origin: ctx.origin });
+      if (r.executed) return ok({ status: "Erledigt (Autopilot, ohne Freigabe)", ergebnis: r.executed });
       return ok({ status: "Kalender einer anderen Person – Freigabe angefragt", an: r.approvers });
     })),
 

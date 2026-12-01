@@ -145,7 +145,8 @@ export function shoppingTools(ctx: ToolContext) {
       const items = a.items.map((i) => ({ name: i.name, quantity: i.quantity, price_cents: Math.round(i.price_euro * 100), url: i.url ?? null }));
       const total = items.reduce((s, i) => s + i.price_cents * i.quantity, 0);
       const summary = `${a.shop}: ${items.map((i) => `${i.quantity}× ${i.name}`).join(", ")} – ${formatEuro(total)}`;
-      const r = await ctx.actions.request("order", { shop: a.shop, items, total_cents: total, note: a.note ?? null }, { agent: "shopping", summary, requestedBy: ctx.user });
+      const r = await ctx.actions.request("order", { shop: a.shop, items, total_cents: total, note: a.note ?? null }, { agent: "shopping", summary, requestedBy: ctx.user, origin: ctx.origin });
+      if (r.executed) return ok({ status: "Erledigt (Autopilot, ohne Freigabe)", ergebnis: r.executed });
       return ok({ status: "Freigabe angefragt", an: r.approvers, gesamt: formatEuro(total) });
     })),
   ];

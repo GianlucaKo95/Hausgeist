@@ -17,6 +17,10 @@ const Mailbox = z.object({
 const Calendar = z.object({ name: z.string(), owner: z.string() });
 const CalendarFeed = z.object({ name: z.string(), url: z.string(), owner: z.string().default("shared") });
 /** Von sich aus melden: Mitdenk-Runden, kombinierte Hinweise, Nachhaken – mit Tagesbudget und Nachtruhe. */
+export const Autopilot = z.object({
+  enabled: z.boolean().default(true),
+  purchase_limit_eur: z.number().min(0).max(10_000).default(100),
+});
 export const Proactive = z.object({
   enabled: z.boolean().default(true),
   max_per_day: z.number().int().min(0).max(20).default(3),
@@ -114,6 +118,8 @@ export const Options = z.object({
   proactive: Proactive.default(() => Proactive.parse({})),
   /** Kontostände und Umsätze zweimal täglich lesend abrufen (für Abgleich, Abos, Kontostand-Warnung). */
   bank_sync: z.boolean().default(true),
+  /** Ohne Freigabe ausführen, was im Chat oder per Wecker beauftragt wurde (außer Überweisungen, PC-Befehlen, Schlössern/Autotüren). */
+  autopilot: Autopilot.default(() => Autopilot.parse({})),
   evening_check: z.string().regex(/^(([01]\d|2[0-3]):[0-5]\d)?$/, "evening_check im Format HH:MM").default("18:00"),
   ha_entities: z.array(z.string()).default([]),
   bring_lists: z.array(BringList).default([]),
@@ -182,6 +188,7 @@ export const AppSettings = z.object({
   travel_mode: z.enum(["car", "bike", "foot"]),
   proactive: Proactive,
   bank_sync: z.boolean(),
+  autopilot: Autopilot,
   paperless_url: z.string(),
   paperless_token: z.string(),
 }).partial();

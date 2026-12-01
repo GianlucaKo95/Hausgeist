@@ -461,7 +461,7 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
       conv = await this.convs.createFor(u.id);
       const c = conv;
       const used: string[] = [w.agent];
-      const reply = (await backgroundSlot(`Wecker ${u.name}`, () => this.master!.chat(u, prompt, [], { id: null, save: (sid) => this.convs!.setSession(c, sid) }, { onAgent: (a) => used.push(a) }))).trim();
+      const reply = (await backgroundSlot(`Wecker ${u.name}`, () => this.master!.chat(u, prompt, [], { id: null, save: (sid) => this.convs!.setSession(c, sid) }, { onAgent: (a) => used.push(a), origin: "wakeup" }))).trim();
       if (!reply || /^nichts\.?$/i.test(reply)) {
         await this.convs.remove(c.id, u.id);
         log.info(`Wecker für ${u.name}: nichts zu melden`);

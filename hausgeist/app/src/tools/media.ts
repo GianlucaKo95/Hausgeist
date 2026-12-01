@@ -74,7 +74,8 @@ export function bookingTool(ctx: ToolContext) {
     const summary = `${a.title}\n${a.checkin} bis ${a.checkout}, ${a.guests}${cents != null ? `\nca. ${formatEuro(cents)}` : ""}\n${lines.join("\n")}`;
     const r = await ctx.actions.request("booking", {
       title: a.title, checkin: a.checkin, checkout: a.checkout, guests: a.guests, total_cents: cents, options: a.options, notes: a.notes ?? null,
-    } as never, { agent: "research", summary, requestedBy: ctx.user });
+    } as never, { agent: "research", summary, requestedBy: ctx.user, origin: ctx.origin });
+    if (r.executed) return ok({ status: "Erledigt (Autopilot, ohne Freigabe)", ergebnis: r.executed });
     return ok({ status: "Freigabe angefragt", an: r.approvers });
   }));
 }

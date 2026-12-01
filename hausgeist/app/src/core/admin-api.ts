@@ -7,7 +7,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 import { z } from "zod";
-import { allPcs, Proactive, BANK_KEY, type BankKey, type Config, type MailboxConfig } from "./config.js";
+import { allPcs, Proactive, Autopilot, BANK_KEY, type BankKey, type Config, type MailboxConfig } from "./config.js";
 import { bankByBlz, bankInfo, keyForBlz, loginForIban, searchBanks } from "./banks.js";
 import type { FritzBox } from "../adapters/fritzbox.js";
 import type { BringClient } from "../adapters/bring.js";
@@ -157,6 +157,7 @@ const SettingsBody = z.object({
   calendar_insights: z.boolean().optional(),
   proactive: Proactive.optional(),
   bank_sync: z.boolean().optional(),
+  autopilot: Autopilot.optional(),
   paperless_url: z.string().optional(),
   paperless_token: z.string().optional(),
   payment_mode: z.enum(["dryrun", "fints"]).optional(),
@@ -280,7 +281,7 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
         alpaca: { key_id: config.alpaca.key_id, secret_set: Boolean(config.alpaca.secret) },
         daily_brief: config.daily_brief, evening_check: config.evening_check, mail_triage: config.mail_triage,
         weekly_offers: config.weekly_offers, calendar_insights: config.calendar_insights, mail_check_times: config.mail_check_times,
-        proactive: config.proactive, bank_sync: config.bank_sync,
+        proactive: config.proactive, bank_sync: config.bank_sync, autopilot: config.autopilot,
         departure_alerts: config.departure_alerts, departure_buffer_min: config.departure_buffer_min, travel_mode: config.travel_mode,
         paperless_url: config.paperless_url, paperless_token_set: Boolean(config.paperless_token),
         push_enabled: Boolean(config.apns_key_id && config.apns_key),

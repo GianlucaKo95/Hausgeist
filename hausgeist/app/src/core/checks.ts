@@ -143,6 +143,37 @@ export function isSensitiveTarget(domain: string, entityId: string): boolean {
   return isSensitiveHaService(domain) || isSensitiveHaService(entityId.split(".")[0]) || SENSITIVE_ENTITY.test(entityId);
 }
 
+/** Autotüren, Kofferraum, Schlösser des Autos – nie ohne Freigabe (zusätzlich zu Fenstern/Schiebedach). */
+const CAR_ACCESS = /door|tuer|tür|boot|trunk|kofferraum|tailgate|heckklappe|lock|schloss|garage/i;
+
+export type ActionOrigin = "chat" | "wakeup" | "routine";
+
+/**
+ * Autopilot: Darf eine Aktion ohne Freigabe laufen? Nur wenn die Person sie selbst im Chat oder per Wecker
+ * beauftragt hat (nicht aus Hintergrund-Routinen, die fremde Mails/Webseiten lesen), sie sie ohnehin freigeben dürfte
+ * und es keine der ausgenommenen Arten ist (Überweisungen laufen gar nicht über Aktionen).
+ */
+export function autopilotAllows(
+  cfg: { enabled: boolean; purchase_limit_eur: number },
+  user: AppUser | null,
+  act: { kind: ActionKind; amount_cents: number | null; mailbox_owner_id?: string | null; domain?: string; entity_id?: string },
+  origin: ActionOrigin | undefined,
+): { allowed: boolean; reason?: string } {
+  if (!cfg.enabled) return { allowed: false, reason: "Autopilot aus" };
+  if (origin !== "chat" && origin !== "wakeup") return { allowed: false, reason: "aus einer Hintergrund-Routine" };
+  if (!user || user.role === "child") return { allowed: false, reason: "Person ohne Freigaberecht" };
+  if (act.kind === "pc_command") return { allowed: false, reason: "PC-Befehle immer mit Freigabe" };
+  if (act.kind === "ha_service") {
+    const domain = act.domain ?? act.entity_id?.split(".")[0] ?? "";
+    if (["lock", "alarm_control_panel"].includes(domain)) return { allowed: false, reason: "Schlösser/Alarmanlage immer mit Freigabe" };
+    if (act.entity_id && (SENSITIVE_ENTITY.test(act.entity_id) || CAR_ACCESS.test(act.entity_id))) return { allowed: false, reason: "Autofenster/-türen immer mit Freigabe" };
+  }
+  if ((act.kind === "order" || act.kind === "booking") && (act.amount_cents ?? 0) > cfg.purchase_limit_eur * 100)
+    return { allowed: false, reason: `über ${cfg.purchase_limit_eur} €` };
+  const can = canApproveAction(user, act);
+  return can.allowed ? { allowed: true } : { allowed: false, reason: can.reason };
+}
+
 /** Schlüssel im data-JSON geplanter Schaltungen für eine Bedingung („nur wenn …“). */
 export const ONLY_IF_KEY = "_only_if";
 

@@ -2,7 +2,7 @@ import type { WindowsPc } from "../adapters/pc.js";
 import { desktopWrapper } from "../adapters/pc.js";
 import type { FritzBox } from "../adapters/fritzbox.js";
 import { db, audit, listUsers } from "./db.js";
-import { canApproveAction, formatEuro, type ActionKind, type AppUser } from "./checks.js";
+import { canApproveAction, formatEuro, type ActionKind, type AppUser , autopilotAllows, type ActionOrigin } from "./checks.js";
 import type { Config } from "./config.js";
 import type { HomeAssistant } from "../adapters/homeassistant.js";
 import type { AppleAccounts } from "../adapters/calendar.js";
@@ -86,18 +86,29 @@ export class ActionService {
   async request<K extends ActionKind>(
     kind: K,
     payload: Payloads[K],
-    meta: { agent: string; summary: string; requestedBy: AppUser | null },
-  ): Promise<{ id: string; approvers: string[] }> {
+    meta: { agent: string; summary: string; requestedBy: AppUser | null; origin?: ActionOrigin },
+  ): Promise<{ id: string; approvers: string[]; executed?: string }> {
     const amount = kind === "order" ? (payload as OrderPayload).total_cents
       : kind === "booking" ? (payload as BookingPayload).total_cents : null;
+    const owner = kind === "send_mail" ? await this.mailboxOwner((payload as SendMailPayload).mailbox) : null;
+    const ha = kind === "ha_service" ? (payload as HaServicePayload) : null;
+    // Autopilot: selbst beauftragt (Chat/Wecker) und erlaubt → sofort ausführen, danach Mitteilung „Erledigt“
+    const auto = autopilotAllows(this.config.autopilot, meta.requestedBy, { kind, amount_cents: amount, mailbox_owner_id: owner, domain: ha?.domain, entity_id: ha?.entity_id }, meta.origin);
     const { data, error } = await db()
       .from("actions")
-      .insert({ kind, agent: meta.agent, summary: meta.summary, payload, amount_cents: amount, requested_by: meta.requestedBy?.id ?? null })
+      .insert({
+        kind, agent: meta.agent, summary: meta.summary, payload, amount_cents: amount, requested_by: meta.requestedBy?.id ?? null,
+        ...(auto.allowed ? { status: "approved", decided_by: meta.requestedBy!.id, decided_at: new Date().toISOString() } : {}),
+      })
       .select("id")
       .single();
     if (error) throw error;
+    if (auto.allowed) {
+      await audit({ agent: meta.agent, action: `autopilot_${kind}`, level: 2, result: "approved", user_id: meta.requestedBy?.id, ref_table: "actions", ref_id: data.id });
+      const executed = await this.execute(data.id, meta.requestedBy!, "Erledigt");
+      return { id: data.id, approvers: [], executed };
+    }
 
-    const owner = kind === "send_mail" ? await this.mailboxOwner((payload as SendMailPayload).mailbox) : null;
     const users = await listUsers();
     const approvers = users.filter(
       (u) => u.notify_service && canApproveAction(u, { kind, amount_cents: amount, mailbox_owner_id: owner }).allowed,
@@ -157,7 +168,7 @@ export class ActionService {
     return { ok: true, message: result };
   }
 
-  private async execute(id: string, decider: AppUser): Promise<string> {
+  private async execute(id: string, decider: AppUser, title = "Hausgeist"): Promise<string> {
     const { data: act } = await db().from("actions").select("*").eq("id", id).single();
     if (!act || act.status !== "approved") return "Nicht freigegeben";
     let result: string;
@@ -171,7 +182,7 @@ export class ActionService {
       await audit({ agent: "executor", action: act.kind, level: 2, result: "failed", user_id: decider.id, ref_table: "actions", ref_id: id, detail: { error: result } });
       log.error(`Aktion ${id} fehlgeschlagen`, e);
     }
-    if (decider.notify_service) await this.ha.notify(decider.notify_service, "Hausgeist", result);
+    if (decider.notify_service) await this.ha.notify(decider.notify_service, title, result);
     return result;
   }
 

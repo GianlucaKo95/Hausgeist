@@ -40,7 +40,8 @@ export function itTools(ctx: ToolContext) {
       reason: z.string(),
     }, safe(async (a) => {
       requireAdmin(ctx);
-      const r = await ctx.actions.request("fritz_reboot", {}, { agent: "it", summary: `FRITZ!Box neu starten: ${a.reason}`, requestedBy: ctx.user });
+      const r = await ctx.actions.request("fritz_reboot", {}, { agent: "it", summary: `FRITZ!Box neu starten: ${a.reason}`, requestedBy: ctx.user, origin: ctx.origin });
+      if (r.executed) return ok({ status: "Erledigt (Autopilot, ohne Freigabe)", ergebnis: r.executed });
       return ok(`Zur Freigabe vorgelegt (${r.id}).`);
     })),
 

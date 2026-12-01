@@ -1,3 +1,4 @@
+import type { ActionOrigin } from "../core/checks.js";
 import type { BankSync } from "../core/banking-sync.js";
 import type { ProactiveHub } from "../core/proactive.js";
 import type { AlpacaPaper } from "../adapters/alpaca.js";
@@ -38,6 +39,8 @@ export interface ToolContext {
   proactive?: ProactiveHub;
   /** Kontostände und Umsätze (nur lesend). */
   banking?: BankSync;
+  /** Woher der Auftrag kommt: Chat/Wecker (Person selbst) oder Hintergrund-Routine – entscheidet über den Autopilot. */
+  origin?: ActionOrigin;
   /** Die Person, für die der Master-Agent gerade arbeitet. */
   user: AppUser;
 }

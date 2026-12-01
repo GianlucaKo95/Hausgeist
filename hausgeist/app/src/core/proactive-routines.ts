@@ -141,7 +141,7 @@ Gibt es nichts, das sich wirklich lohnt, antworte ausschließlich mit: NICHTS`;
         conv = await this.convs.createFor(u.id);
         const c = conv;
         const used: string[] = ["koordinator"];
-        const reply = (await backgroundSlot(`Mitdenk-Runde ${u.name}`, () => master.chat(u, prompt, [], { id: null, save: (sid) => this.convs.setSession(c, sid) }, { onAgent: (a) => used.push(a) }))).trim();
+        const reply = (await backgroundSlot(`Mitdenk-Runde ${u.name}`, () => master.chat(u, prompt, [], { id: null, save: (sid) => this.convs.setSession(c, sid) }, { onAgent: (a) => used.push(a), origin: "routine" }))).trim();
         if (due.length) this.hub.completeFollowUps(due.map((f) => f.id));
         if (!reply || /^nichts\.?$/i.test(reply)) {
           await this.convs.remove(c.id, u.id);

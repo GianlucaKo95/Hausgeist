@@ -14,6 +14,7 @@ struct RoutinesView: View {
     @State private var weeklyOffers = true
     @State private var proactive = ProactiveSettings(enabled: true, max_per_day: 3, quiet_start: "21:30", quiet_end: "07:00", times: ["11:30", "16:30", "19:15"])
     @State private var proactiveTimes = "11:30, 16:30, 19:15"
+    @State private var autopilot = AutopilotSettings(enabled: true, purchase_limit_eur: 100)
     @State private var paperlessURL = ""
     @State private var paperlessToken = ""
     @State private var tokenSet = false
@@ -51,6 +52,17 @@ struct RoutinesView: View {
                 }
             } footer: {
                 Text("Erinnert z. B. am Vorabend an die Mülltonne oder vor Geburtstagen an Geschenke.")
+            }
+
+            Section {
+                Toggle("Autopilot", isOn: $autopilot.enabled)
+                if autopilot.enabled {
+                    Stepper("Käufe ohne Freigabe bis \(Int(autopilot.purchase_limit_eur)) €", value: $autopilot.purchase_limit_eur, in: 0...1000, step: 10)
+                }
+            } header: {
+                Text("Selbst erledigen")
+            } footer: {
+                Text("Was du im Chat oder per Wecker beauftragst, erledigt der Hausgeist ohne Freigabe und meldet „Erledigt“ – Mails senden, Termine anderer, Bestellungen und Buchungen bis zum Limit, Geräte, FRITZ!Box. Immer mit Freigabe: Überweisungen, PC-Befehle, Schlösser und Alarmanlage, Autotüren und -fenster sowie alles, was aus Hintergrund-Routinen (Mail-Überblick, Post-Eingang, Mitdenk-Runden) entsteht.")
             }
 
             Section {
@@ -118,6 +130,7 @@ struct RoutinesView: View {
             if let t = s.mail_check_times { mailTimes = t.joined(separator: ", ") }
             departures = s.departure_alerts ?? true; bufferMin = s.departure_buffer_min ?? 10; travelMode = s.travel_mode ?? "car"
             if let p = s.proactive { proactive = p; proactiveTimes = p.times.joined(separator: ", ") }
+            if let a = s.autopilot { autopilot = a }
             paperlessURL = s.paperless_url; tokenSet = s.paperless_token_set; pushEnabled = s.push_enabled
             loaded = true
         } catch { self.error = error.localizedDescription }
@@ -135,7 +148,7 @@ struct RoutinesView: View {
                 paperless_token: paperlessToken.isEmpty ? nil : paperlessToken,
                 departure_alerts: departures, departure_buffer_min: bufferMin, travel_mode: travelMode,
                 mail_check_times: mailTimes.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty },
-                proactive: pro))
+                proactive: pro, autopilot: autopilot))
             if !paperlessToken.isEmpty { tokenSet = true; paperlessToken = "" }
             info = "Gespeichert"
             error = nil

@@ -77,6 +77,13 @@ struct AdminSettings: Codable {
     var alpaca: AlpacaInfo?
     var proactive: ProactiveSettings?
     var bank_sync: Bool?
+    var autopilot: AutopilotSettings?
+}
+
+/// Autopilot: selbst beauftragte Aktionen ohne Freigabe (außer Überweisungen, PC-Befehle, Schlösser, Autotüren/-fenster).
+struct AutopilotSettings: Codable, Hashable {
+    var enabled: Bool
+    var purchase_limit_eur: Double
 }
 
 /// Kontostände und Umsätze (vom Hausgeist zweimal täglich gelesen).
@@ -215,6 +222,7 @@ struct SettingsPatch: Encodable {
     var alpaca: AlpacaSave?
     var proactive: ProactiveSettings?
     var bank_sync: Bool?
+    var autopilot: AutopilotSettings?
 }
 
 struct Mailbox: Codable, Identifiable, Hashable {

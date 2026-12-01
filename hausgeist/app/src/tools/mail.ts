@@ -102,7 +102,8 @@ export function mailTools(ctx: ToolContext, scope: "private" | "business", agent
       const preview = a.body.length > 300 ? `${a.body.slice(0, 300)}…` : a.body;
       const r = await ctx.actions.request("send_mail",
         { mailbox: mb.name, to: a.to, cc: a.cc ?? null, subject: a.subject, body: a.body, inReplyTo: a.in_reply_to ?? null },
-        { agent, summary: `An: ${a.to}\nBetreff: ${a.subject}\n\n${preview}`, requestedBy: ctx.user });
+        { agent, summary: `An: ${a.to}\nBetreff: ${a.subject}\n\n${preview}`, requestedBy: ctx.user, origin: ctx.origin });
+      if (r.executed) return ok({ status: "Erledigt (Autopilot, ohne Freigabe)", ergebnis: r.executed });
       return ok({ status: "Freigabe angefragt", an: r.approvers });
     })),
   ];
