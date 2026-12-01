@@ -1,3 +1,4 @@
+import { isoDay } from "../core/time.js";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { db } from "../core/db.js";
@@ -76,7 +77,7 @@ export function householdTools(ctx: ToolContext) {
 
     tool("list_chores", "Haushaltsaufgaben und Wartungen.", { due_within_days: z.number().int().optional() }, safe(async (a) => {
       let q = db().from("chores").select("id, title, interval_days, next_due, last_done, assignee_id, notes").order("next_due");
-      if (a.due_within_days != null) q = q.lte("next_due", new Date(Date.now() + a.due_within_days * 86_400_000).toISOString().slice(0, 10));
+      if (a.due_within_days != null) q = q.lte("next_due", isoDay(new Date(Date.now() + a.due_within_days * 86_400_000)));
       const { data, error } = await q;
       if (error) throw error;
       return ok(data ?? []);
@@ -102,8 +103,8 @@ export function householdTools(ctx: ToolContext) {
     tool("complete_chore", "Aufgabe erledigt – bei Wiederholung wird der nächste Termin berechnet.", { id: z.string().uuid() }, safe(async (a) => {
       const { data: c, error } = await db().from("chores").select("interval_days").eq("id", a.id).single();
       if (error) throw error;
-      const today = new Date().toISOString().slice(0, 10);
-      const next = c.interval_days ? new Date(Date.now() + c.interval_days * 86_400_000).toISOString().slice(0, 10) : null;
+      const today = isoDay(new Date());
+      const next = c.interval_days ? isoDay(new Date(Date.now() + c.interval_days * 86_400_000)) : null;
       await db().from("chores").update({ last_done: today, next_due: next }).eq("id", a.id);
       return ok(next ? `Erledigt, nächstes Mal am ${next}` : "Erledigt");
     })),

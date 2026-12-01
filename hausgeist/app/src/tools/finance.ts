@@ -1,3 +1,4 @@
+import { isoDay } from "../core/time.js";
 import { keyForBlz, loginForIban } from "../core/banks.js";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
@@ -25,7 +26,7 @@ export function financeTools(ctx: ToolContext) {
       requireAdult(ctx);
       const snaps = pickAccounts();
       if (!snaps.length) return ok("Noch keine Umsätze abgerufen – refresh_bank_data nutzen (oder Bankzugang/Produkt-ID fehlt).");
-      const soon = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
+      const soon = isoDay(new Date(Date.now() + 14 * 86_400_000));
       const rec = banking!.recurringFor(ctx.user);
       return ok(snaps.map((s) => ({
         konto: s.label, iban_ende: s.iban.slice(-4), persoenlich: Boolean(s.holder_id),
@@ -46,7 +47,7 @@ export function financeTools(ctx: ToolContext) {
       limit: z.number().int().min(1).max(200).default(50),
     }, safe(async (a) => {
       requireAdult(ctx);
-      const from = a.von ?? new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+      const from = a.von ?? isoDay(new Date(Date.now() - 30 * 86_400_000));
       const q = a.suche?.toLowerCase();
       const rows = pickAccounts(a.konto).flatMap((s) => s.transactions.map((t) => ({ ...t, konto: s.label })))
         .filter((t) => t.date >= from && (!a.bis || t.date <= a.bis))

@@ -1,3 +1,4 @@
+import { isoDay } from "./time.js";
 import type { BankSync } from "./banking-sync.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -534,7 +535,7 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       if (!d.banking) throw new HttpError(404, "Nicht verfügbar");
       const rows = (await d.banking.accounts()).filter((a) => !a.holder_id || a.holder_id === user.id);
       const rec = d.banking.recurringFor(user);
-      const soon = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
+      const soon = isoDay(new Date(Date.now() + 14 * 86_400_000));
       json(res, 200, {
         enabled: d.banking.enabled,
         accounts: rows.map((a) => {
@@ -559,7 +560,7 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       const days = Math.min(Math.max(Number(q.get("days") ?? 60) || 60, 1), 400);
       const s = d.banking.data.get(id);
       if (!s || (s.holder_id && s.holder_id !== user.id)) throw new HttpError(404, "Konto nicht gefunden");
-      const from = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+      const from = isoDay(new Date(Date.now() - days * 86_400_000));
       json(res, 200, { transactions: s.transactions.filter((t) => t.date >= from).reverse().slice(0, 500) });
       return true;
     }

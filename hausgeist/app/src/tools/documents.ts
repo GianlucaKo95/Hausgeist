@@ -1,3 +1,4 @@
+import { isoDay } from "../core/time.js";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { db } from "../core/db.js";
@@ -64,7 +65,7 @@ export function documentTools(ctx: ToolContext) {
       days: z.number().int().min(1).max(365).default(60),
     }, safe(async (a) => {
       requireAdult(ctx);
-      const until = new Date(Date.now() + a.days * 86_400_000).toISOString().slice(0, 10);
+      const until = isoDay(new Date(Date.now() + a.days * 86_400_000));
       const { data, error } = await db().from("deadlines").select("id, title, due_date, contract_id").eq("done", false).lte("due_date", until).order("due_date");
       if (error) throw error;
       return ok(data ?? []);

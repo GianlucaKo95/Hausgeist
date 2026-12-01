@@ -1,3 +1,4 @@
+import { isoDay } from "./time.js";
 import type { Config } from "./config.js";
 import { db, listUsers } from "./db.js";
 import type { AppUser } from "./checks.js";
@@ -75,7 +76,7 @@ export class BankSync {
         if (e instanceof NeedsApprovalError && Date.now() - (this.lastApprovalHint[acc.bank] ?? 0) > 5 * 86_400_000) {
           this.lastApprovalHint[acc.bank] = Date.now();
           hints.push({
-            user_ids: recipients, kind: "bank-freigabe", key: `freigabe|${acc.bank}|${new Date().toISOString().slice(0, 10)}`,
+            user_ids: recipients, kind: "bank-freigabe", key: `freigabe|${acc.bank}|${isoDay(new Date())}`,
             text: `${bankInfo(this.config, acc.bank).name} möchte für die Umsätze eine Freigabe in der Banking-App (das verlangt die Bank etwa alle 90 Tage). Sag „Umsätze abrufen“ oder tippe in der App bei ${acc.label} auf „Aktualisieren“ – dann bestätigst du es einmal.`,
           });
         } else if (!(e instanceof NeedsApprovalError)) {
@@ -143,8 +144,8 @@ export class BankSync {
 
     // 4. Kontostand vs. anstehende Abbuchungen der nächsten 7 Tage
     const { data: pending } = await db().from("approvals").select("amount_cents, account_id").eq("status", "pending");
-    const today = new Date().toISOString().slice(0, 10);
-    const in7 = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+    const today = isoDay(new Date());
+    const in7 = isoDay(new Date(Date.now() + 7 * 86_400_000));
     for (const acc of accounts) {
       const snap = this.data.get(acc.id);
       if (!snap?.balance || snap.status !== "ok") continue;

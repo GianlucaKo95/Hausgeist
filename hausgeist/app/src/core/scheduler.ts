@@ -144,7 +144,15 @@ export class Routines {
   }
 
   private loadDaily(): void {
-    try { this.lastDaily = JSON.parse(readFileSync(join(this.config.dataDir, "routines.json"), "utf8")); return; } catch { /* erster Start */ }
+    try {
+      this.lastDaily = JSON.parse(readFileSync(join(this.config.dataDir, "routines.json"), "utf8"));
+      // Alte Einträge aus der Zeit ohne Sprachdaten („12/01/2026,“) umschreiben, sonst liefe heute alles nochmal
+      for (const [k, v] of Object.entries(this.lastDaily)) {
+        const m = String(v).match(/^(\d{2})\/(\d{2})\/(\d{4}),?$/);
+        if (m) this.lastDaily[k] = `${m[3]}-${m[1]}-${m[2]}`;
+      }
+      return;
+    } catch { /* erster Start */ }
     // Allererster Start: heute schon vergangene Zeitpunkte nicht nachholen
     const now = berlinNow();
     for (const t of this.config.mail_check_times) if (now.time >= t) this.lastDaily[`mail-${t}`] = now.date;

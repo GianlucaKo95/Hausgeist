@@ -1,3 +1,4 @@
+import { isoDay } from "../core/time.js";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { db } from "../core/db.js";
@@ -48,7 +49,7 @@ export function shoppingTools(ctx: ToolContext) {
       store: z.string().optional(), next_due: z.string().optional().describe("JJJJ-MM-TT, Standard: heute + Intervall"),
     }, safe(async (a) => {
       requireAdult(ctx);
-      const next = a.next_due ?? new Date(Date.now() + a.interval_days * 86_400_000).toISOString().slice(0, 10);
+      const next = a.next_due ?? isoDay(new Date(Date.now() + a.interval_days * 86_400_000));
       const { error } = await db().from("recurring_items").insert({ item: a.item, interval_days: a.interval_days, quantity: a.quantity ?? null, store: a.store ?? null, next_due: next });
       if (error) throw error;
       return ok(`${a.item} kommt alle ${a.interval_days} Tage auf die Liste, zuerst am ${next}`);

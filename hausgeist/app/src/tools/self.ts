@@ -1,3 +1,4 @@
+import { isoDay } from "../core/time.js";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { ok, safe, type ToolContext } from "./context.js";
@@ -186,7 +187,7 @@ export function selfTools(ctx: ToolContext) {
           }
           case "pausieren": {
             let until = a.bis ? parseBerlin(a.bis) : null;
-            if (!until || Number.isNaN(until.getTime())) until = parseBerlin(`${new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)}T07:00`);
+            if (!until || Number.isNaN(until.getTime())) until = parseBerlin(`${isoDay(new Date(Date.now() + 86_400_000))}T07:00`);
             hub.mute(uid, a.art?.toLowerCase().trim() || "*", until);
             return ok(`Pausiert bis ${berlinText(until)} Uhr`);
           }
