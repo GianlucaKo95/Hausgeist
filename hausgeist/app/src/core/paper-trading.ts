@@ -1,3 +1,4 @@
+import { isoDay } from "./time.js";
 import { db } from "./db.js";
 import { logger } from "./log.js";
 import type { Config } from "./config.js";
@@ -37,7 +38,7 @@ export async function fetchQuote(symbol: string): Promise<Quote> {
   const closes: { day: string; close: number }[] = [];
   r.timestamp.forEach((t, i) => {
     const c = r.indicators.quote[0]?.close?.[i];
-    if (typeof c === "number") closes.push({ day: new Date(t * 1000).toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" }), close: c });
+    if (typeof c === "number") closes.push({ day: isoDay(new Date(t * 1000)), close: c });
   });
   if (!closes.length) throw new Error(`Keine Kurse für ${symbol}`);
   let currency = String(r.meta.currency ?? "EUR");
@@ -123,7 +124,7 @@ export async function startPortfolio(startCash: number, strategy: string, benchm
   const prev = await loadState();
   const version = (prev?.strategy_version ?? 0) + 1;
   const row = {
-    id: 1, enabled: true, start_cash_eur: startCash, cash_eur: startCash, started_at: new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" }),
+    id: 1, enabled: true, start_cash_eur: startCash, cash_eur: startCash, started_at: isoDay(new Date()),
     benchmark, benchmark_units: units, report_time: prev?.report_time ?? "22:15", strategy, strategy_version: version,
     watchlist: watchlist.length ? watchlist : prev?.watchlist ?? [], updated_at: new Date().toISOString(),
   };

@@ -1,3 +1,4 @@
+import { isoDay } from "../core/time.js";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { db } from "../core/db.js";
@@ -127,7 +128,7 @@ export function intradayTools(ctx: ToolContext) {
 
     tool("intraday_review_now", "Abendauswertung jetzt laufen lassen (für einen Handelstag).", { day: z.string().optional() }, safe(async (a) => {
       requireAdmin(ctx);
-      const day = a.day ?? new Date().toLocaleDateString("sv-SE", { timeZone: "America/New_York" });
+      const day = a.day ?? isoDay(new Date(), "America/New_York");
       return ok(await reviewDay(ctx.config, alpaca, day) ?? "Nichts auszuwerten (keine Regel, keine Trades).");
     })),
   ];

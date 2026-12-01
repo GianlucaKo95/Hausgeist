@@ -59,3 +59,11 @@ test("Sprachchat: Text kommt schon während der Antwort, danach das Ergebnis", a
   assert.equal(seen[0].d, "Moment, ");
   assert.equal(seen[2].reply, "Fertig.");
 });
+
+import { isoDay, clockTime } from "../dist/core/time.js";
+test("Tag und Uhrzeit ohne Sprachdaten", () => {
+  const d = new Date("2026-12-01T23:30:00Z");
+  assert.equal(isoDay(d), "2026-12-02");
+  assert.equal(isoDay(d, "America/New_York"), "2026-12-01");
+  assert.equal(clockTime(d), "00:30");
+});

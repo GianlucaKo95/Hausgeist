@@ -1,3 +1,4 @@
+import { isoDay } from "./time.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { db } from "./db.js";
@@ -168,7 +169,7 @@ export class Series {
   }
 }
 
-const NY_DAY = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
+const NY_DAY = { format: (d: Date) => isoDay(d, "America/New_York") };
 const NY_HM = new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const nyDayCache = new Map<string, string>();
 function nyDay(t: string): string {

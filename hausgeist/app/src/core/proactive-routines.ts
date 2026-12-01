@@ -11,7 +11,7 @@ import type { AppUser } from "./checks.js";
 import { fetchWeather, homeCoords, type Weather } from "./weather.js";
 import { Travel, isOnlineLocation, distanceM } from "./location.js";
 import { berlinDay, splitKind, type ProactiveHub } from "./proactive.js";
-import { berlinIso, parseBerlin } from "./time.js";
+import { berlinIso, parseBerlin, clockTime } from "./time.js";
 import { logger } from "./log.js";
 
 const log = logger("mitdenken");
@@ -21,7 +21,7 @@ type HaState = { entity_id: string; state: string; attributes: Record<string, un
 export const FEEDBACK_YES = "HG_FB_YES:";
 export const FEEDBACK_NO = "HG_FB_NO:";
 
-const berlinClock = (d: Date) => new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
+const berlinClock = (d: Date) => clockTime(d);
 const dayName = (d: Date) => new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", weekday: "long" }).format(d);
 
 /** Gehört der Termin dieser Person (eigener, gemeinsamer oder persönlicher iCloud-Kalender)? */
@@ -229,7 +229,7 @@ Gibt es nichts, das sich wirklich lohnt, antworte ausschließlich mit: NICHTS`;
         for (const e of mine) {
           if (!/geburtstag|\bgeb\.|birthday|🎂/i.test(e.title)) continue;
           const days = Math.round((Date.parse(`${e.start.slice(0, 10)}T12:00:00`) - Date.parse(`${today}T12:00:00`)) / 86_400_000);
-          if (days < 2 || days > 6) continue;
+          if (!Number.isFinite(days) || days < 2 || days > 6) continue;
           await this.deliver(u, "geburtstag", `geb|${e.title}|${e.start.slice(0, 10)}`,
             `In ${days} Tagen: ${e.title}. Soll ich Geschenkideen suchen, etwas bestellen oder dich am Tag ans Gratulieren erinnern?`);
         }

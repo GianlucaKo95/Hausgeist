@@ -1,3 +1,4 @@
+import { isoDay } from "../core/time.js";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { db } from "../core/db.js";
@@ -20,7 +21,7 @@ export function quoteTool() {
  * Musterdepot (nur Papier). Nur der Admin – echte Orders gibt es nicht.
  */
 export function tradingTools(ctx: ToolContext) {
-  const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" });
+  const today = () => isoDay(new Date());
   return [
     quoteTool(),
 

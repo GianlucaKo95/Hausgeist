@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isoDay, clockTime } from "./time.js";
 
 /**
  * Proaktive Hinweise: Budget pro Person und Tag, Nachtruhe, keine Wiederholungen,
@@ -44,8 +45,8 @@ interface Store {
 const DAY = 86_400_000;
 
 /** Kalendertag in Berlin (YYYY-MM-DD). */
-export const berlinDay = (d: Date) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(d);
-const berlinTime = (d: Date) => new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
+export const berlinDay = (d: Date) => isoDay(d);
+const berlinTime = (d: Date) => clockTime(d);
 
 /** Nachtruhe über Mitternacht hinweg, z. B. 21:30–07:00. */
 export function inQuietHours(time: string, start: string, end: string): boolean {

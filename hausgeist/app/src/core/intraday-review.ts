@@ -1,3 +1,4 @@
+import { isoDay } from "./time.js";
 import { db } from "./db.js";
 import type { Config } from "./config.js";
 import type { AlpacaPaper } from "../adapters/alpaca.js";
@@ -113,7 +114,7 @@ export async function reviewDay(config: Config, alpaca: AlpacaPaper, day: string
   const s = spy.SPY ?? [];
   const spyPct = s.length >= 2 ? Math.round((s[s.length - 1].c / s[s.length - 2].c - 1) * 10_000) / 100 : null;
   // Kein Handelstag (Wochenende/Feiertag): keine SPY-Tageskerze für heute
-  const lastDay = s.length ? new Date(s[s.length - 1].t).toLocaleDateString("sv-SE", { timeZone: "America/New_York" }) : null;
+  const lastDay = s.length ? isoDay(new Date(s[s.length - 1].t), "America/New_York") : null;
   if (lastDay !== day && !fills.length) return null;
   const r = realized(fills);
   const prof = await profile();

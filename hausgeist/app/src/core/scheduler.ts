@@ -30,15 +30,14 @@ import Anthropic from "@anthropic-ai/sdk";
 import { ACTION_APPROVE, ACTION_REJECT } from "../agents/finance.js";
 import { ACTION_OK, ACTION_NO } from "./actions.js";
 import { logger } from "./log.js";
+import { isoDay, clockTime } from "./time.js";
 import { ProactiveRoutines } from "./proactive-routines.js";
 
 const log = logger("routinen");
 
 export function berlinNow(d = new Date()): { date: string; time: string; weekday: number; hour: number } {
-  const parts = new Intl.DateTimeFormat("sv-SE", {
-    timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  }).format(d);
-  const [date, time] = parts.split(" ");
+  const date = isoDay(d);
+  const time = clockTime(d);
   const weekday = new Date(`${date}T12:00:00Z`).getUTCDay(); // 0 = Sonntag
   return { date, time, weekday, hour: Number(time.slice(0, 2)) };
 }

@@ -10,6 +10,23 @@ export function tzOffsetMinutes(date: Date, tz = TZ): number {
   return Math.round((asUtc - date.getTime()) / 60_000);
 }
 
+/**
+ * Kalendertag JJJJ-MM-TT in einer Zeitzone. Absichtlich ohne „sv-SE“: Fehlt dem System diese
+ * Sprache (schlanke ICU-Daten), fällt Intl auf en-US zurück und liefert „12/1/2026“.
+ */
+export function isoDay(date: Date, tz = TZ): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" })
+    .formatToParts(date).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+/** Uhrzeit HH:MM (24 h) in einer Zeitzone – ebenfalls sprachunabhängig. */
+export function clockTime(date: Date, tz = TZ): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", hour: "2-digit", minute: "2-digit" })
+    .formatToParts(date).map((x) => [x.type, x.value]));
+  return `${p.hour === "24" ? "00" : p.hour}:${p.minute}`;
+}
+
 /** Uhrzeit „an der Wand“ in einer Zeitzone → echter Zeitpunkt. */
 export function wallToInstant(y: number, mo: number, d: number, h: number, mi: number, s: number, tz = TZ): Date {
   const guess = Date.UTC(y, mo - 1, d, h, mi, s);
