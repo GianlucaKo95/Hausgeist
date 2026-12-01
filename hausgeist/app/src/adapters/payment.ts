@@ -57,6 +57,17 @@ export function blzFromIban(iban: string): string {
  * Nachrichtennummer wie die Nachricht, die die Freigabe ausgelöst hat (und danach immer wieder mit derselben).
  * Die Bank lehnt doppelte Nachrichtennummern ab – die Freigabe in der App kam dann nie an.
  */
+/**
+ * HKTAN für die Statusabfrage der App-Freigabe: TAN-Prozess „S“ (FinTS 3.0, Decoupled).
+ * Die Bibliothek kann „S“ nicht serialisieren – gleicher Aufbau wie Prozess 2, nur mit „S“.
+ */
+function statusSegment(version: number, aref: string): unknown {
+  const seg = new fints.HKTAN({ segNo: 3, version, process: "2", aref }) as unknown as { serialize: () => unknown[] };
+  const orig = seg.serialize.bind(seg);
+  seg.serialize = () => { const r = orig(); r[0] = "S"; return r; };
+  return seg;
+}
+
 (function patchDecoupledStatus() {
   type Mgr = { dialog: DialogInternals & { connection: { send(r: unknown): Promise<{ dialogId: string }> }; tanMethods: unknown[] };
     status: { transactionReference: string }; _counted?: boolean };
@@ -67,7 +78,7 @@ export function blzFromIban(iban: string): string {
     if (!this._counted) { d.msgNo++; this._counted = true; }
     const request = new fints.Request({
       blz: d.blz, name: d.name, pin: d.pin, systemId: d.systemId, dialogId: d.dialogId, msgNo: d.msgNo,
-      segments: [new fints.HKTAN({ segNo: 3, version: d.hktanVersion >= 7 ? 7 : 6, process: "S", aref: this.status.transactionReference })],
+      segments: [statusSegment(d.hktanVersion >= 7 ? 7 : 6, this.status.transactionReference)],
       tanMethods: d.tanMethods,
     } as unknown as ConstructorParameters<typeof fints.Request>[0]);
     const response = await d.connection.send(request);
