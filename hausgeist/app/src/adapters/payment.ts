@@ -201,13 +201,16 @@ export function fixDecoupledTiming(methods: TanMethodLike[]): void {
  * Die apoBank schickt nur 0030 – obwohl das gewählte Verfahren eine App-Freigabe ist (Push kommt an).
  * Dann am Verfahren erkennen und als App-Freigabe markieren, damit gewartet statt abgebrochen wird.
  */
-function markDecoupled(e: Fints.TanRequiredError): boolean {
+function markDecoupled(e: Fints.TanRequiredError, force = false): boolean {
   if (e.isDecoupledTan()) return true;
   const methods = ((e.dialog as unknown as { tanMethods?: TanMethodLike[] } | undefined)?.tanMethods ?? []);
   const m = methods[0];
   const looksDecoupled = Boolean(m && (m.decoupledMaxStatusRequests !== undefined || /push|app|bestsign|decoupled|secure ?go|freigabe/i.test(m.name ?? "")));
-  if (looksDecoupled) (e as unknown as { decoupledTanState: string }).decoupledTanState = fints.DecoupledTanState.INITIATED;
-  return looksDecoupled;
+  log.info(`TAN verlangt (${(e as unknown as { returnCode?: string }).returnCode ?? "?"}), Verfahren: ${methods.map((x) => `${x.securityFunction}/${x.name ?? "?"}${x.decoupledMaxStatusRequests !== undefined ? "/app" : ""}`).join(", ") || "unbekannt"} – ${looksDecoupled || force ? "warte auf App-Freigabe" : "keine App-Freigabe"}`);
+  // Eine TAN zum Abtippen kann der Hausgeist nie liefern – wenn ausdrücklich gewartet werden soll, also immer
+  // die App-Freigabe abwarten (schlimmstenfalls läuft die Abfrage ins Leere und meldet das).
+  if (looksDecoupled || force) (e as unknown as { decoupledTanState: string }).decoupledTanState = fints.DecoupledTanState.INITIATED;
+  return looksDecoupled || force;
 }
 
 export function preferDecoupled<T extends TanMethodLike>(methods: T[]): T[] {
@@ -326,7 +329,7 @@ export class FinTSProvider implements PaymentProvider {
           } catch (e) {
             // Manche Banken (apoBank) wollen für Umsätze jedes Mal eine Freigabe: im selben Dialog abwarten,
             // die Antwort nach der Freigabe enthält die Umsätze.
-            if (!(e instanceof fints.TanRequiredError) || !markDecoupled(e) || !this.hgWait) {
+            if (!(e instanceof fints.TanRequiredError) || !this.hgWait || !markDecoupled(e, true)) {
               // Offene Dialoge sauber schließen – sonst lehnt die Bank den nächsten Abruf ab (9010)
               if (!(e instanceof fints.TanRequiredError) && !existing) await dialog.end().catch(() => undefined);
               throw e;
@@ -447,7 +450,7 @@ export class FinTSProvider implements PaymentProvider {
         await e.dialog?.end().catch(() => undefined);
         throw new NeedsApprovalError(key ?? "Bank");
       }
-      if (!markDecoupled(e)) {
+      if (!markDecoupled(e, true)) {
         await e.dialog?.end().catch(() => undefined);
         throw new Error(NO_DECOUPLED);
       }
