@@ -65,8 +65,8 @@ struct RootView: View {
     }
 
     @MainActor private func openPendingConversation() {
+        // Nicht hier verbrauchen: Ist der Chat noch nicht geladen, holt er sich das Gespräch beim Start selbst
         guard let id = PushRouting.pendingConversation else { return }
-        PushRouting.pendingConversation = nil
         Task { @MainActor in
             // Beim Kaltstart kurz warten, bis der Chat bereit ist
             try? await Task.sleep(for: .milliseconds(500))

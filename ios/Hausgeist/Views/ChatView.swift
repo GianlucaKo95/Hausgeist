@@ -108,6 +108,13 @@ struct ChatView: View {
             .task(id: conversation) { await conversationLoop() }
             .task {
                 if AppConfig.isDemo && AppConfig.launchArg("-history") != nil { showHistory = true }
+                // App über eine Mitteilung geöffnet: dieses Gespräch zeigen – nicht durch ein neues ersetzen
+                if let id = PushRouting.pendingConversation {
+                    PushRouting.pendingConversation = nil
+                    ChatStore.startedFresh = true
+                    await openConversation(id)
+                    return
+                }
                 // Beim Start der App immer ein neues Gespräch – frühere findest du unter „Verlauf“.
                 if !ChatStore.startedFresh && !AppConfig.isDemo {
                     ChatStore.startedFresh = true
@@ -138,7 +145,9 @@ struct ChatView: View {
                 if !busy { showVoice = true }
             }
             .onReceive(NotificationCenter.default.publisher(for: .hgOpenConversation)) { note in
-                guard let id = note.object as? String, !busy else { return }
+                guard let id = note.object as? String else { return }
+                if PushRouting.pendingConversation == id { PushRouting.pendingConversation = nil }
+                ChatStore.startedFresh = true // kein „neues Gespräch“ mehr darüberlegen
                 Task { await openConversation(id) }
             }
             .fullScreenCover(isPresented: $showVoice) {

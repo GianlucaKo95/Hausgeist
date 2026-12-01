@@ -23,6 +23,7 @@ import { initUploads } from "./core/uploads.js";
 import { SettingsStore } from "./core/settings.js";
 import { HomeAssistant } from "./adapters/homeassistant.js";
 import { ProactiveHub } from "./core/proactive.js";
+import { PushInbox } from "./core/push-inbox.js";
 import { BankSync } from "./core/banking-sync.js";
 import { AppleAccounts, AppleCalendar, CalendarHub } from "./adapters/calendar.js";
 import { Paperless } from "./adapters/paperless.js";
@@ -49,7 +50,15 @@ async function main() {
   const apns = new ApnsClient(config);
   if (apns.enabled) {
     enableAppPush(true);
-    ha.setAppSender((userId, title, message, acts, tag) => apns.notifyUser(userId, title, message, acts, tag));
+    const inbox = new PushInbox(config.dataDir);
+    ha.setAppSender(async (userId, title, message, acts, tag) => {
+      // Ohne eigenes Gespräch: Mitteilung im Verlauf ablegen, damit ein Tippen sie öffnet
+      if (!tag?.startsWith("conv:")) {
+        const id = await inbox.file_(userId, title, message);
+        if (id) tag = `conv:${id}`;
+      }
+      return apns.notifyUser(userId, title, message, acts, tag);
+    });
     log.info("Push über die Hausgeist-App aktiv");
   }
   const dbWatch = new DbWatch(config, (svc, t, m) => ha.notify(svc, t, m));
