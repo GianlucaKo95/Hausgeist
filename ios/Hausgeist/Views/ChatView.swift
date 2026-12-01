@@ -369,9 +369,12 @@ struct ChatView: View {
     /// Früheres Gespräch von der Startseite öffnen.
     private func openConversation(_ id: String) async {
         let api = APIClient(auth: auth)
+        // Gespeicherten Stand sofort zeigen, dann auffrischen
+        if let cached = APIClient.cachedMessages(id) { Speaker.shared.stop(); messages = cached }
         do {
-            let msgs = try await api.conversationMessages(id)
-            try await api.openConversation(id)
+            async let fetched = api.conversationMessages(id)
+            async let opened: Void = api.openConversation(id)
+            let (msgs, _) = try await (fetched, opened)
             Speaker.shared.stop()
             messages = msgs
         } catch {

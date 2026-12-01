@@ -29,6 +29,7 @@ struct AccountDetailView: View {
 
     @State private var transactions: [BankTx] = []
     @State private var loading = true
+    private var txPath: String { "api/admin/bank/transactions?account=\(account.account_id)&days=120" }
     @State private var refreshing = false
     @State private var approvalHint: String?
     @State private var info: String?
@@ -121,6 +122,9 @@ struct AccountDetailView: View {
 
     private func load() async {
         defer { loading = false }
+        // Gespeicherte Umsätze sofort zeigen
+        struct R: Decodable { let transactions: [BankTx] }
+        if transactions.isEmpty, let cached = ResponseCache.get(txPath, as: R.self) { transactions = cached.transactions; loading = false }
         do {
             transactions = try await APIClient(auth: auth).bankTransactions(account: account.account_id, days: 120)
             error = nil

@@ -22,18 +22,20 @@ struct AccountsView: View {
     @Environment(AuthService.self) private var auth
     let me: Me?
     private var isAdmin: Bool { me?.role == "admin" }
-    @State private var accounts: [BankAccount] = []
-    @State private var payees: [Payee] = []
+    @State private var accounts: [BankAccount] = ResponseCache.get("api/admin/accounts") ?? []
+    @State private var payees: [Payee] = ResponseCache.get("api/admin/payees") ?? []
     @State private var error: String?
     @State private var editing: BankAccount?
     @State private var creating = false
     @State private var addingPayee = false
     @State private var banking: BankingModel
-    @State private var overview: BankOverview?
+    @State private var overview: BankOverview? = ResponseCache.get("api/admin/bank/overview")
 
     init(me: Me?) {
         self.me = me
         _banking = State(initialValue: BankingModel(admin: me?.role == "admin"))
+        struct Banks: Decodable { let banks: [BankLogin] }
+        if knownBanks.isEmpty, let b = ResponseCache.get("api/admin/banks", as: Banks.self) { knownBanks = b.banks }
     }
 
     var body: some View {

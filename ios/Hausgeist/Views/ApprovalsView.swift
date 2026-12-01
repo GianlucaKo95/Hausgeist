@@ -4,7 +4,7 @@ struct ApprovalsView: View {
     @Environment(AuthService.self) private var auth
     var onCount: (Int) -> Void
 
-    @State private var list: ApprovalList?
+    @State private var list: ApprovalList? = ResponseCache.get("api/approvals")
     @State private var error: String?
     @State private var info: String?
     @State private var pendingPayment: PaymentApproval?

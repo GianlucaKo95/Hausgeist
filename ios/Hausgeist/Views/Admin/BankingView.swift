@@ -16,7 +16,16 @@ import SwiftUI
     /// Wird nach dem Sichern/Testen aufgerufen, damit die Kontenliste neu lädt.
     var onAccountsChanged: (() async -> Void)?
 
-    init(admin: Bool = true) { self.admin = admin }
+    init(admin: Bool = true) {
+        self.admin = admin
+        // Zuletzt geladene Zugänge sofort zeigen
+        if admin, let s: AdminSettings = ResponseCache.get("api/admin/settings") {
+            banks = s.banks; productId = s.fints_product_id ?? ""; live = s.payment_mode == "fints"; bankSync = s.bank_sync ?? true
+        } else if !admin {
+            struct R: Decodable { let banks: [BankLogin] }
+            banks = ResponseCache.get("api/admin/banks", as: R.self)?.banks
+        }
+    }
 
     func load(_ auth: AuthService) async {
         do {

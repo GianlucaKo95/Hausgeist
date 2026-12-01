@@ -6,8 +6,8 @@ struct ConversationsView: View {
     @Environment(\.dismiss) private var dismiss
     var onOpen: (String, [ChatMessage]) -> Void
 
-    @State private var items: [APIClient.ConversationInfo] = []
-    @State private var loaded = false
+    @State private var items: [APIClient.ConversationInfo] = APIClient.cachedConversations() ?? []
+    @State private var loaded = APIClient.cachedConversations() != nil
     @State private var error: String?
     @State private var opening: String?
 
@@ -99,9 +99,11 @@ struct ConversationsView: View {
         opening = c.id; defer { opening = nil }
         let api = APIClient(auth: auth)
         do {
-            let msgs = try await api.conversationMessages(c.id)
-            try await api.openConversation(c.id)
-            onOpen(c.id, msgs)
+            // Beides gleichzeitig statt nacheinander
+            async let msgs = api.conversationMessages(c.id)
+            async let opened: Void = api.openConversation(c.id)
+            let (m, _) = try await (msgs, opened)
+            onOpen(c.id, m)
             dismiss()
         } catch { self.error = error.localizedDescription }
     }

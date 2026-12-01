@@ -186,6 +186,19 @@ struct APIClient {
         return r.conversations
     }
 
+    /// Zuletzt geladene Gesprächsliste (sofort anzeigen, dann aktualisieren)
+    static func cachedConversations() -> [ConversationInfo]? {
+        struct R: Decodable { let conversations: [ConversationInfo] }
+        return ResponseCache.get("api/conversations", as: R.self)?.conversations
+    }
+
+    static func cachedMessages(_ id: String) -> [ChatMessage]? {
+        struct M: Decodable { let sender: String; let text: String }
+        struct R: Decodable { let messages: [M] }
+        return ResponseCache.get("api/conversations/\(id)", as: R.self)?.messages
+            .map { ChatMessage(sender: ChatMessage.Sender(rawValue: $0.sender) ?? .ghost, text: $0.text) }
+    }
+
     func conversationMessages(_ id: String) async throws -> [ChatMessage] {
         if AppConfig.isDemo { return DemoData.chat }
         struct M: Decodable { let sender: String; let text: String }
@@ -283,7 +296,9 @@ struct APIClient {
         }
         // 409 = Entscheidung nicht möglich; die Antwort trägt trotzdem eine Meldung.
         if status == 200 || (status == 409 && T.self == DecisionResult.self) {
-            return try JSONDecoder().decode(T.self, from: data)
+            let value = try JSONDecoder().decode(T.self, from: data)
+            if method == "GET" && status == 200 { ResponseCache.store(path, data) }
+            return value
         }
         let msg = (try? JSONDecoder().decode(ServerError.self, from: data))?.error ?? ""
         throw APIError.http(status, msg)
