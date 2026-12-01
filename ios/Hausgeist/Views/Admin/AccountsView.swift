@@ -20,14 +20,20 @@ private func formatIBAN(_ s: String) -> String {
 
 struct AccountsView: View {
     @Environment(AuthService.self) private var auth
+    let me: Me?
+    private var isAdmin: Bool { me?.role == "admin" }
     @State private var accounts: [BankAccount] = []
     @State private var payees: [Payee] = []
-    @State private var people: [Person] = []
     @State private var error: String?
     @State private var editing: BankAccount?
     @State private var creating = false
     @State private var addingPayee = false
-    @State private var banking = BankingModel()
+    @State private var banking: BankingModel
+
+    init(me: Me?) {
+        self.me = me
+        _banking = State(initialValue: BankingModel(admin: me?.role == "admin"))
+    }
 
     var body: some View {
         List {
@@ -38,6 +44,9 @@ struct AccountsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack {
                                 Text(a.label).foregroundStyle(.primary)
+                                if isAdmin && a.holder_id != nil {
+                                    Image(systemName: "lock").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Nur für mich")
+                                }
                                 if a.is_default { Text("Standard").font(.caption2.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 2).background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 4)) }
                             }
                             Text("\(bankName(a.bank)) · \(formatIBAN(a.iban))").font(.caption).foregroundStyle(.secondary)
@@ -47,13 +56,16 @@ struct AccountsView: View {
                 .buttonStyle(.plain)
                 Button("Konto hinzufügen", systemImage: "plus") { creating = true }
             } header: {
-                Text("Eigene Konten")
+                Text(isAdmin ? "Eigene Konten" : "Meine Konten")
             } footer: {
-                Text("Aus diesen Konten schlägt der Hausgeist das passende Zahlerkonto vor.")
+                Text(isAdmin
+                     ? "Aus diesen Konten schlägt der Hausgeist das passende Zahlerkonto vor. Mit Schloss: nur für dich sichtbar, Zahlungen davon gibst nur du frei."
+                     : "Nur du siehst diese Konten. Zahlungen davon gibst nur du frei.")
             }
 
             OnlineBankingSection(model: banking)
 
+            if isAdmin {
             Section {
                 ForEach(payees) { p in
                     VStack(alignment: .leading, spacing: 2) {
@@ -71,23 +83,26 @@ struct AccountsView: View {
             } footer: {
                 Text("Rechnungen an diese IBANs gelten als bekannt. Neue oder geänderte IBANs gibt immer nur der Admin frei.")
             }
+            }
         }
-        .navigationTitle("Konten & Empfänger")
-        .task { async let a: Void = load(); async let b: Void = banking.load(auth); _ = await (a, b) }
+        .navigationTitle(isAdmin ? "Konten & Empfänger" : "Meine Konten")
+        .task {
+            banking.onAccountsChanged = { await load() }
+            async let a: Void = load(); async let b: Void = banking.load(auth); _ = await (a, b)
+        }
         .refreshable { await load(); await banking.load(auth) }
         .bankingSheets(banking, auth: auth)
-        .sheet(item: $editing) { a in AccountForm(account: a, people: people) { await load() } }
-        .sheet(isPresented: $creating) { AccountForm(account: nil, people: people) { await load() } }
+        .sheet(item: $editing) { a in AccountForm(account: a, meId: me?.id, isAdmin: isAdmin) { await load() } }
+        .sheet(isPresented: $creating) { AccountForm(account: nil, meId: me?.id, isAdmin: isAdmin) { await load() } }
         .sheet(isPresented: $addingPayee) { PayeeForm(accounts: accounts) { await load() } }
     }
 
     private func load() async {
         let api = APIClient(auth: auth)
         do {
-            knownBanks = (try? await api.adminSettings().banks) ?? knownBanks
+            knownBanks = (try? await api.banks()) ?? knownBanks
             accounts = try await api.accounts()
-            payees = try await api.payees()
-            people = (try? await api.people()) ?? []
+            if isAdmin { payees = try await api.payees() }
             error = nil
         } catch { self.error = error.localizedDescription }
     }
@@ -97,13 +112,14 @@ struct AccountForm: View {
     @Environment(AuthService.self) private var auth
     @Environment(\.dismiss) private var dismiss
     let account: BankAccount?
-    let people: [Person]
+    let meId: String?
+    let isAdmin: Bool
     var onSaved: () async -> Void
 
     @State private var label = ""
     @State private var bank = ""
     @State private var iban = ""
-    @State private var holder = ""
+    @State private var onlyMe = false
     @State private var matchNames = ""
     @State private var isDefault = false
     @State private var error: String?
@@ -121,11 +137,14 @@ struct AccountForm: View {
                         if !bank.isEmpty && !knownBanks.contains(where: { $0.bank == bank }) { Text(bankName(bank)).tag(bank) }
                     }
                     TextField("IBAN", text: $iban).textInputAutocapitalization(.characters).autocorrectionDisabled()
-                    Picker("Inhaber", selection: $holder) {
-                        Text("—").tag("")
-                        ForEach(people.filter { $0.role != "child" }) { Text($0.name).tag($0.id) }
+                    if isAdmin {
+                        Toggle("Nur für mich", isOn: $onlyMe)
+                        if !onlyMe { Toggle("Standardkonto", isOn: $isDefault) }
                     }
-                    Toggle("Standardkonto", isOn: $isDefault)
+                } footer: {
+                    if isAdmin {
+                        Text(onlyMe ? "Nur du siehst das Konto, und nur du gibst Zahlungen davon frei." : "Gemeinsames Konto: alle Erwachsenen sehen es, Freigaben nach den üblichen Regeln.")
+                    }
                 }
                 Section {
                     TextField("z. B. KoeVen GbR, Köhni", text: $matchNames)
@@ -148,7 +167,7 @@ struct AccountForm: View {
             }
             .onAppear {
                 if let a = account {
-                    label = a.label; bank = a.bank; iban = formatIBAN(a.iban); holder = a.holder_id ?? ""
+                    label = a.label; bank = a.bank; iban = formatIBAN(a.iban); onlyMe = a.holder_id != nil
                     matchNames = a.match_names.joined(separator: ", "); isDefault = a.is_default
                 }
             }
@@ -160,7 +179,7 @@ struct AccountForm: View {
         let names = matchNames.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         do {
             try await APIClient(auth: auth).saveAccount(id: account?.id, BankAccountSave(
-                label: label, bank: bank, iban: iban, holder_id: holder.isEmpty ? nil : holder, match_names: names, is_default: isDefault))
+                label: label, bank: bank, iban: iban, holder_id: (!isAdmin || onlyMe) ? meId : nil, match_names: names, is_default: isAdmin && !onlyMe && isDefault))
             await onSaved()
             dismiss()
         } catch { self.error = error.localizedDescription }

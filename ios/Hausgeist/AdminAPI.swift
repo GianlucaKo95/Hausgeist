@@ -96,6 +96,8 @@ struct BankLogin: Codable, Identifiable, Hashable {
     var url: String
     var pin_set: Bool
     var blz: String? = nil
+    /// Persönlicher Zugang (nur für diese Person sichtbar)
+    var personal: Bool? = nil
 }
 
 struct BankLoginSave: Encodable {
@@ -106,6 +108,16 @@ struct BankLoginSave: Encodable {
     var name: String? = nil
     var blz: String? = nil
     var async: Bool? = nil
+    /// Nur beim Anlegen durch den Admin: Zugang nur für mich
+    var personal: Bool? = nil
+}
+
+/// Eigener iCloud-Kalender (nur für mich sichtbar).
+struct MyICloud: Decodable {
+    let user: String
+    let password_set: Bool
+    let prefix: String?
+    let calendars: [String]
 }
 
 /// Eintrag aus dem Institutsverzeichnis (jede deutsche Bank mit FinTS).
@@ -119,9 +131,11 @@ struct DirectoryBank: Decodable, Identifiable, Hashable {
 }
 
 struct BankTestResult: Decodable {
-    struct Account: Decodable, Hashable { let iban: String; let name: String? }
+    struct Account: Codable, Hashable { let iban: String; let name: String? }
     let accounts: [Account]
     let tanMethods: [String]
+    /// Konten, die der Hausgeist gleich übernommen hat
+    var imported: Int? = nil
 }
 
 /// Nur gesetzte Felder werden geschickt (JSONEncoder lässt nil weg).
@@ -296,10 +310,48 @@ extension APIClient {
         let _: OK = try await request("api/admin/banks/\(bank)", method: "PUT", body: b)
     }
 
-    /// Neuen Bankzugang anlegen (beliebige Bank, über die Bankleitzahl).
-    func createBankLogin(_ b: BankLoginSave) async throws {
+    /// Neuen Bankzugang anlegen (beliebige Bank, über die Bankleitzahl). Liefert den Schlüssel des Zugangs.
+    @discardableResult
+    func createBankLogin(_ b: BankLoginSave) async throws -> String? {
+        if AppConfig.isDemo { return nil }
+        struct R: Decodable { let bank: String? }
+        let r: R = try await request("api/admin/banks", method: "POST", body: b)
+        return r.bank
+    }
+
+    /// Bankzugänge, die ich sehe (Admin: gemeinsame und eigene, sonst nur eigene).
+    func banks() async throws -> [BankLogin] {
+        if AppConfig.isDemo { return DemoAdmin.settings.banks ?? [] }
+        struct R: Decodable { let banks: [BankLogin] }
+        let r: R = try await request("api/admin/banks")
+        return r.banks
+    }
+
+    /// Beim Verbindungstest gefundene Konten übernehmen. Liefert die Zahl neu angelegter Konten.
+    func importBankAccounts(bank: String, _ accounts: [BankTestResult.Account]) async throws -> Int {
+        if AppConfig.isDemo { return accounts.count }
+        struct Body: Encodable { let accounts: [BankTestResult.Account] }
+        struct R: Decodable { let imported: Int }
+        let r: R = try await request("api/admin/banks/\(bank)/import", method: "POST", body: Body(accounts: accounts))
+        return r.imported
+    }
+
+    func myICloud() async throws -> MyICloud {
+        if AppConfig.isDemo { return MyICloud(user: "", password_set: false, prefix: nil, calendars: []) }
+        return try await request("api/admin/me/icloud")
+    }
+
+    func saveMyICloud(user: String, password: String) async throws -> [String] {
+        if AppConfig.isDemo { return ["Privat", "Sport"] }
+        struct Body: Encodable { let user: String; let app_password: String? }
+        struct R: Decodable { let calendars: [String] }
+        let r: R = try await request("api/admin/me/icloud", method: "PUT", body: Body(user: user, app_password: password.isEmpty ? nil : password))
+        return r.calendars
+    }
+
+    func deleteMyICloud() async throws {
         if AppConfig.isDemo { return }
-        let _: OK = try await request("api/admin/banks", method: "POST", body: b)
+        let _: OK = try await request("api/admin/me/icloud", method: "DELETE")
     }
 
     /// Bank im Verzeichnis suchen: Name, Ort, BIC, Bankleitzahl oder IBAN.

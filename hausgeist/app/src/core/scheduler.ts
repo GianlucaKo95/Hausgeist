@@ -467,6 +467,7 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
       const mine = events.filter((e) => {
         const owner = this.base.calendar.ownerOf(e.calendar);
         // Kalender gehören einer Person (Name, wie in der App gewählt) oder dem ganzen Haushalt
+        if (e.private_to) return e.private_to === u.id;
         return !owner || owner === "shared" || owner.toLowerCase() === u.name.toLowerCase() || owner === u.id;
       });
       if (!mine.length) continue;
@@ -615,12 +616,12 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
     const [{ data: deadlines }, { data: chores }, { data: approvals }, { data: actions }, users] = await Promise.all([
       db().from("deadlines").select("title, due_date").eq("done", false).lte("due_date", addDays(today, 30)).order("due_date"),
       db().from("chores").select("title, next_due, assignee_id").lte("next_due", today),
-      db().from("approvals").select("amount_cents").eq("status", "pending"),
+      db().from("approvals").select("amount_cents, accounts(holder_id)").eq("status", "pending"),
       db().from("actions").select("summary").eq("status", "pending"),
       listUsers(),
     ]);
     // Heutige Termine aus allen Kalendern
-    let todays: { title: string; start: string; allDay: boolean; calendar: string }[] = [];
+    let todays: { title: string; start: string; allDay: boolean; calendar: string; private_to?: string }[] = [];
     try {
       if (this.base.calendar.enabled) {
         const from = new Date(`${today}T00:00:00`);
@@ -650,11 +651,16 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
           const days = Math.round((Date.parse(d.due_date) - Date.parse(today)) / 86_400_000);
           lines.push(days < 0 ? `❗ Überfällig: ${d.title}` : days === 0 ? `⏰ Heute: ${d.title}` : `📅 In ${days} Tagen: ${d.title}`);
         }
-        const pays = approvals ?? [];
+        // Zahlungen von persönlichen Konten anderer nicht mitzählen
+        const pays = (approvals ?? []).filter((a) => {
+          const h = (a.accounts as unknown as { holder_id: string | null } | null)?.holder_id;
+          return !h || h === u.id;
+        });
         if (pays.length) lines.push(`💶 ${pays.length} Zahlung(en) warten auf Freigabe (${formatEuro(pays.reduce((s, a) => s + a.amount_cents, 0))})`);
         if ((actions ?? []).length) lines.push(`✋ ${(actions ?? []).length} weitere Freigabe(n) offen`);
       }
       for (const ev of todays) {
+        if (ev.private_to && ev.private_to !== u.id) continue;
         const owner = this.base.calendar.ownerOf(ev.calendar);
         if (owner && owner !== "shared" && owner.toLowerCase() !== u.name.toLowerCase()) continue;
         const time = ev.allDay ? "ganztägig" : new Date(ev.start).toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" });
@@ -809,12 +815,13 @@ Nur echte, belegbare Angebote. Wenn nichts Passendes: antworte genau NICHTS.`,
 
     // Nach 24 Stunden einmal täglich nachfassen.
     const { data: pays } = await db().from("approvals")
-      .select("id, amount_cents, payee_status, created_at, reminded_at, invoices(issuer)")
+      .select("id, amount_cents, payee_status, created_at, reminded_at, invoices(issuer), accounts(holder_id)")
       .eq("status", "pending").lt("created_at", dayAgo).or(`reminded_at.is.null,reminded_at.lt.${dayAgo}`);
     for (const p of pays ?? []) {
       const issuer = (p.invoices as unknown as { issuer: string } | null)?.issuer ?? "?";
       const days = Math.floor((Date.now() - Date.parse(p.created_at)) / 86_400_000);
-      for (const u of approversFor(users, { amount_cents: p.amount_cents, payee_status: p.payee_status })) {
+      const holder = (p.accounts as unknown as { holder_id: string | null } | null)?.holder_id ?? null;
+      for (const u of approversFor(users, { amount_cents: p.amount_cents, payee_status: p.payee_status, account_holder_id: holder })) {
         await this.ha.notify(u.notify_service!, "Wartet auf dich", `Zahlung ${formatEuro(p.amount_cents)} an ${issuer} wartet seit ${days} Tag(en).`, [
           { action: `${ACTION_APPROVE}${p.id}`, title: "Freigeben" },
           { action: `${ACTION_REJECT}${p.id}`, title: "Ablehnen", destructive: true },

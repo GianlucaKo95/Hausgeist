@@ -43,6 +43,12 @@ export class Executor {
       return;
     }
 
+    // Persönliches Konto: nur freigeben, wenn die Inhaberin bzw. der Inhaber selbst entschieden hat
+    if (account.holder_id && a.decided_by !== account.holder_id) {
+      log.error(`Freigabe ${approvalId}: persönliches Konto, aber nicht vom Inhaber freigegeben – Abbruch`);
+      await db().from("invoices").update({ status: "failed", review_note: "Persönliches Konto – nur der Inhaber kann freigeben" }).eq("id", inv.id);
+      return;
+    }
     await db().from("invoices").update({ status: "paying" }).eq("id", inv.id);
     const holder = account.holder_id ? (await listUsers()).find((u) => u.id === account.holder_id) : undefined;
     const result = await this.payments.transfer({

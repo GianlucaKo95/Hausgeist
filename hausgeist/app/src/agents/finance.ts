@@ -72,8 +72,10 @@ export class FinanceAgent {
       return { status: "needs_review", message: "Sieht nach einer Doppelrechnung aus – zur Prüfung beim Admin.", invoiceId: id };
     }
 
-    const { data: accounts } = await db().from("accounts").select("id, label, match_names, is_default");
-    const all = (accounts ?? []) as AccountRule[];
+    const { data: accounts } = await db().from("accounts").select("id, label, match_names, is_default, holder_id");
+    // Persönliche Konten nur, wenn die Rechnung von dieser Person kommt oder auf sie lautet (match_names)
+    const all = ((accounts ?? []) as (AccountRule & { holder_id: string | null })[])
+      .filter((a) => !a.holder_id || !input.requestedBy || a.holder_id === input.requestedBy.id);
     const wanted = input.accountLabel ? all.find((a) => a.label.toLowerCase().includes(input.accountLabel!.toLowerCase())) : null;
     const account = wanted ?? suggestAccount(all, input.recipient_name ?? null, payee?.default_account_id ?? null);
     if (!account) warnings.push("Kein Zahlerkonto gefunden – bitte Konten anlegen");
@@ -101,7 +103,8 @@ export class FinanceAgent {
       .single();
     if (aErr) throw aErr;
 
-    const recipients = approversFor(users, { amount_cents: input.amount_cents, payee_status: pStatus });
+    const holder = (account as { holder_id?: string | null } | null)?.holder_id ?? null;
+    const recipients = approversFor(users, { amount_cents: input.amount_cents, payee_status: pStatus, account_holder_id: holder });
     const lines = [
       `${formatEuro(input.amount_cents)}${input.due_date ? `, fällig ${input.due_date.split("-").reverse().join(".")}` : ""}`,
       `${formatIban(iban)} – ${statusLabel[pStatus]}`,
@@ -167,8 +170,14 @@ export class FinanceAgent {
     const { data: approval } = await db().from("approvals").select("*").eq("id", approvalId).maybeSingle();
     if (!approval || approval.status !== "pending") return { ok: false, message: "Diese Freigabe ist bereits entschieden." };
 
+    const holder = approval.account_id
+      ? ((await db().from("accounts").select("holder_id").eq("id", approval.account_id).maybeSingle()).data?.holder_id as string | null) ?? null
+      : null;
+    if (holder && holder !== user.id) {
+      return { ok: false, message: "Zahlung von einem persönlichen Konto – nur die Inhaberin bzw. der Inhaber kann entscheiden." };
+    }
     if (approve) {
-      const check = canApprove(user, { amount_cents: approval.amount_cents, payee_status: approval.payee_status });
+      const check = canApprove(user, { amount_cents: approval.amount_cents, payee_status: approval.payee_status, account_holder_id: holder });
       if (!check.allowed) {
         await audit({ agent: "finance", action: "decision", level: 2, result: "denied", user_id: user.id, ref_table: "approvals", ref_id: approvalId, detail: { reason: check.reason } });
         return { ok: false, message: check.reason };

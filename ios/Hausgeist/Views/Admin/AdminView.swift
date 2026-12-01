@@ -19,11 +19,18 @@ struct AdminSection: View {
                     Label(me.role == "admin" ? "Postfächer" : "Meine Postfächer", systemImage: "envelope")
                 }
                 if me.role == "admin" {
-                    NavigationLink { AccountsView() } label: { Label("Konten und Empfänger", systemImage: "eurosign.bank.building") }
+                    NavigationLink { AccountsView(me: me) } label: { Label("Konten und Empfänger", systemImage: "eurosign.bank.building") }
                     NavigationLink { TradingView() } label: { Label("Trading (Spielgeld)", systemImage: "chart.line.uptrend.xyaxis") }
+                } else {
+                    NavigationLink { AccountsView(me: me) } label: { Label("Meine Konten", systemImage: "eurosign.bank.building") }
                 }
+                NavigationLink { MyICloudView() } label: { Label("Mein iCloud-Kalender", systemImage: "calendar.badge.person.crop") }
             } header: {
-                Text(me.role == "admin" ? "Post und Geld" : "Post")
+                Text(me.role == "admin" ? "Post, Geld und Kalender" : "Meine Post, Konten und Kalender")
+            } footer: {
+                if me.role != "admin" {
+                    Text("Eigene Konten und dein iCloud-Kalender sind nur für dich sichtbar.")
+                }
             }
             if me.role == "admin" {
                 Section {

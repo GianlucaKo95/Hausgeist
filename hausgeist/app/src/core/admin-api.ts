@@ -14,6 +14,8 @@ import { discoverComputers, type WindowsPc } from "../adapters/pc.js";
 import { blzFromIban, type FinTSProvider } from "../adapters/payment.js";
 import type { SettingsStore } from "./settings.js";
 import { isValidIban, normalizeIban, type AppUser } from "./checks.js";
+import { logger } from "./log.js";
+const log = logger("admin");
 import { db, audit, listUsers } from "./db.js";
 import { AppleCalendar } from "../adapters/calendar.js";
 import type { HomeAssistant } from "../adapters/homeassistant.js";
@@ -42,6 +44,63 @@ class HttpError extends Error {
 
 const requireAdmin = (u: AppUser) => { if (u.role !== "admin") throw new HttpError(403, "Nur für den Admin."); };
 const requireAdult = (u: AppUser) => { if (u.role === "child") throw new HttpError(403, "Keine Berechtigung."); };
+
+/** Persönliche Bankzugänge verwaltet nur ihr Inhaber, gemeinsame der Admin. */
+const canManageBank = (u: AppUser, login: { owner_id?: string } | undefined) =>
+  u.role !== "child" && (login?.owner_id ? login.owner_id === u.id : u.role === "admin");
+/** Konten: persönliche (holder_id) nur ihr Inhaber, gemeinsame der Admin. */
+const canManageAccount = (u: AppUser, holderId: string | null | undefined) =>
+  u.role !== "child" && (holderId ? holderId === u.id : u.role === "admin");
+/** Darf ein Konto mit diesem Inhaber über diesen Bankzugang laufen? Persönliche Zugänge nur für Konten ihres Inhabers. */
+function loginUsable(config: Config, key: string, holderId: string | null, users: AppUser[]): boolean {
+  const login = config.bank_logins[key];
+  if (!login) return true; // noch nicht hinterlegt – zählt erst beim Überweisen
+  if (login.owner_id) return login.owner_id === holderId;
+  // Gemeinsamer Zugang (vom Admin): für gemeinsame Konten und persönliche Konten des Admins
+  return !holderId || users.find((x) => x.id === holderId)?.role === "admin";
+}
+/** Bankzugang zu einer IBAN, bevorzugt der eigene der Inhaberin bzw. des Inhabers. */
+function loginFor(config: Config, iban: string, holderId: string | null, users: AppUser[]): string | null {
+  const blz = iban.slice(4, 12);
+  const keys = Object.keys(config.bank_logins).filter((k) => loginUsable(config, k, holderId, users));
+  const own = keys.find((k) => config.bank_logins[k]?.owner_id && bankInfo(config, k).blz === blz);
+  if (own) return own;
+  const shared = keys.find((k) => bankInfo(config, k).blz === blz);
+  if (shared) return shared;
+  const any = loginForIban(config, iban);
+  return any && loginUsable(config, any, holderId, users) ? any : null;
+}
+/** Bei der Bank gefundene Konten übernehmen, die noch fehlen (Inhaber = Inhaber des Zugangs). */
+async function importAccounts(config: Config, key: string, found: { iban: string; name?: string }[]): Promise<number> {
+  const login = config.bank_logins[key];
+  if (!login) return 0;
+  const { data } = await db().from("accounts").select("iban");
+  const have = new Set((data ?? []).map((a) => normalizeIban(a.iban)));
+  const rows = found
+    .map((a) => ({ ...a, iban: normalizeIban(a.iban ?? "") }))
+    .filter((a) => a.iban && isValidIban(a.iban) && !have.has(a.iban))
+    .map((a) => ({
+      label: (a.name?.trim() || `${bankInfo(config, key).name} ${a.iban.slice(-4)}`).slice(0, 60),
+      bank: key, iban: a.iban, holder_id: login.owner_id ?? null, match_names: [], is_default: false,
+    }));
+  if (!rows.length) return 0;
+  const { error } = await db().from("accounts").insert(rows);
+  if (error) throw new HttpError(400, `Konten nicht übernommen: ${error.message}`);
+  return rows.length;
+}
+
+/** Bankzugänge, die diese Person sieht: Admin gemeinsame + eigene, sonst nur eigene. */
+function banksFor(config: Config, u: AppUser) {
+  return Object.keys(config.bank_logins).filter((b) => canManageBank(u, config.bank_logins[b])).map((b) => {
+    const info = bankInfo(config, b);
+    const dir = info.blz ? bankByBlz(info.blz) : null;
+    return {
+      bank: b, name: info.name, default_url: dir?.url ?? info.url, blz: info.blz,
+      login: config.bank_logins[b]?.login ?? "", url: config.bank_logins[b]?.url ?? "",
+      pin_set: Boolean(config.bank_logins[b]?.pin), personal: Boolean(config.bank_logins[b]?.owner_id),
+    };
+  });
+}
 
 const time = z.string().regex(/^(([01]\d|2[0-3]):[0-5]\d)?$/, "Uhrzeit im Format HH:MM");
 
@@ -222,16 +281,8 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
         payment_mode: config.payment_mode, fints_product_id: config.fints_product_id,
         fritzbox: { host: config.fritzbox.host, user: config.fritzbox.user, password_set: Boolean(config.fritzbox.password) },
         pc: config.pc, pcs: allPcs(config), pc_public_key: d.pc.keyPair().publicKey,
-        // Nur tatsächlich hinterlegte Zugänge – jede deutsche Bank lässt sich hinzufügen
-        banks: Object.keys(config.bank_logins).map((b) => {
-          const info = bankInfo(config, b);
-          const dir = info.blz ? bankByBlz(info.blz) : null;
-          return {
-            bank: b, name: info.name, default_url: dir?.url ?? info.url, blz: info.blz,
-            login: config.bank_logins[b]?.login ?? "", url: config.bank_logins[b]?.url ?? "",
-            pin_set: Boolean(config.bank_logins[b]?.pin),
-          };
-        }),
+        // Nur tatsächlich hinterlegte Zugänge – persönliche anderer bleiben verborgen
+        banks: banksFor(config, user),
       });
       return true;
     }
@@ -384,23 +435,77 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       return true;
     }
 
+    // ── Eigener iCloud-Kalender (nur für die Person selbst sichtbar) ──────
+    if (route === "me/icloud" && method === "GET") {
+      requireAdult(user);
+      const mine = config.icloud_personal.find((p) => p.user_id === user.id);
+      let calendars: string[] = [];
+      if (mine) {
+        try { calendars = await new AppleCalendar({ ...config, icloud_user: mine.user, icloud_app_password: mine.app_password }).listCalendars(); }
+        catch { /* Anzeige ohne Liste */ }
+      }
+      json(res, 200, { user: mine?.user ?? "", password_set: Boolean(mine?.app_password), prefix: mine ? `${mine.name}: ` : null, calendars });
+      return true;
+    }
+    if (route === "me/icloud" && method === "PUT") {
+      requireAdult(user);
+      const body = z.object({ user: z.string().min(3).max(120), app_password: z.string().max(60).optional() }).parse(await d.readBody(req));
+      const prev = config.icloud_personal.find((p) => p.user_id === user.id);
+      const app_password = body.app_password?.replace(/\s+/g, "") || prev?.app_password;
+      if (!app_password) throw new HttpError(400, "Bitte das app-spezifische Passwort eingeben.");
+      let calendars: string[];
+      try {
+        calendars = await new AppleCalendar({ ...config, icloud_user: body.user.trim(), icloud_app_password: app_password }).listCalendars();
+      } catch (e) {
+        throw new HttpError(400, `Anmeldung bei iCloud fehlgeschlagen: ${e instanceof Error ? e.message : e}. Ein app-spezifisches Passwort von account.apple.com verwenden.`);
+      }
+      const me = (await listUsers()).find((u) => u.id === user.id);
+      const entry = { user_id: user.id, name: (me?.name ?? user.name).slice(0, 40), user: body.user.trim(), app_password };
+      await d.settings.update({ icloud_personal: [...config.icloud_personal.filter((p) => p.user_id !== user.id), entry] });
+      await audit({ agent: "admin", action: "icloud_personal", level: 1, result: "gespeichert", user_id: user.id });
+      json(res, 200, { ok: true, prefix: `${entry.name}: `, calendars });
+      return true;
+    }
+    if (route === "me/icloud" && method === "DELETE") {
+      requireAdult(user);
+      await d.settings.update({ icloud_personal: config.icloud_personal.filter((p) => p.user_id !== user.id) });
+      await audit({ agent: "admin", action: "icloud_personal", level: 1, result: "entfernt", user_id: user.id });
+      json(res, 200, { ok: true });
+      return true;
+    }
+
     // ── Konten ───────────────────────────────────────────────────────────
+    // Gemeinsame Konten sehen alle Erwachsenen (der Admin verwaltet sie), persönliche nur ihr Inhaber.
     if (route === "accounts" && method === "GET") {
-      requireAdmin(user);
+      requireAdult(user);
       const { data, error } = await db().from("accounts").select("*").order("label");
       if (error) throw error;
-      json(res, 200, data ?? []);
+      const rows = (data ?? []).filter((a) => !a.holder_id || a.holder_id === user.id);
+      json(res, 200, user.role === "admin" ? rows : rows.filter((a) => a.holder_id === user.id));
       return true;
     }
     const accRoute = route.match(/^accounts(?:\/([0-9a-f-]{36}))?$/);
     if (accRoute && (method === "POST" || method === "PUT")) {
-      requireAdmin(user);
+      requireAdult(user);
       const b = AccountBody.parse(await d.readBody(req));
       if (!isValidIban(b.iban)) throw new HttpError(400, "IBAN ist ungültig");
-      if (b.is_default) await db().from("accounts").update({ is_default: false }).eq("is_default", true);
+      // Nur „gemeinsam“ (Admin) oder „nur ich“ – fremde persönliche Konten legt niemand an
+      const holder = user.role === "admin" ? (b.holder_id && b.holder_id !== user.id ? null : b.holder_id ?? null) : user.id;
+      if (b.holder_id && b.holder_id !== user.id) throw new HttpError(403, "Persönliche Konten kann nur die Inhaberin bzw. der Inhaber selbst anlegen.");
+      if (!canManageAccount(user, holder)) throw new HttpError(403, "Gemeinsame Konten verwaltet der Admin.");
+      if (accRoute[1]) {
+        const { data: cur } = await db().from("accounts").select("holder_id").eq("id", accRoute[1]).maybeSingle();
+        if (!cur || !canManageAccount(user, cur.holder_id)) throw new HttpError(404, "Konto nicht gefunden");
+      }
+      const users = await listUsers();
       const iban = normalizeIban(b.iban);
-      // Bankzugang aus der IBAN bestimmen, wenn keiner gewählt ist
-      const row = { ...b, bank: b.bank || loginForIban(config, iban) || keyForBlz(iban.slice(4, 12)), iban, holder_id: b.holder_id ?? null };
+      if (b.bank && !loginUsable(config, b.bank, holder, users)) throw new HttpError(403, "Dieser Bankzugang gehört jemand anderem.");
+      // Standardkonto gibt es nur unter den gemeinsamen Konten
+      const isDefault = !holder && b.is_default;
+      if (isDefault) await db().from("accounts").update({ is_default: false }).eq("is_default", true);
+      // Bankzugang aus der IBAN bestimmen, wenn keiner gewählt ist (bevorzugt der eigene)
+      const personalKey = holder ? `${keyForBlz(iban.slice(4, 12))}_${holder.replace(/-/g, "").slice(0, 8)}` : null;
+      const row = { ...b, is_default: isDefault, bank: b.bank || loginFor(config, iban, holder, users) || personalKey || keyForBlz(iban.slice(4, 12)), iban, holder_id: holder };
       const q = accRoute[1] ? db().from("accounts").update(row).eq("id", accRoute[1]) : db().from("accounts").insert(row);
       const { error } = await q;
       if (error) throw new HttpError(400, error.message);
@@ -409,7 +514,9 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       return true;
     }
     if (accRoute?.[1] && method === "DELETE") {
-      requireAdmin(user);
+      requireAdult(user);
+      const { data: cur } = await db().from("accounts").select("holder_id").eq("id", accRoute[1]).maybeSingle();
+      if (!cur || !canManageAccount(user, cur.holder_id)) throw new HttpError(404, "Konto nicht gefunden");
       const { error } = await db().from("accounts").delete().eq("id", accRoute[1]);
       if (error) throw new HttpError(409, "Konto wird noch verwendet und kann nicht gelöscht werden.");
       json(res, 200, { ok: true });
@@ -450,8 +557,13 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
     // ── Home Assistant ───────────────────────────────────────────────────
     // ── Bankzugänge (FinTS) ──────────────────────────────────────────────
     // Bank im Verzeichnis suchen (Name, Ort, BIC, Bankleitzahl) oder per IBAN bestimmen
+    if (route === "banks" && method === "GET") {
+      requireAdult(user);
+      json(res, 200, { banks: banksFor(config, user), product_id_set: Boolean(config.fints_product_id), payment_mode: config.payment_mode });
+      return true;
+    }
     if (route === "banks/search" && method === "GET") {
-      requireAdmin(user);
+      requireAdult(user);
       const q = new URL(req.url ?? "", "http://x").searchParams.get("q") ?? "";
       const iban = q.replace(/\s+/g, "").toUpperCase();
       if (/^DE\d{20}$/.test(iban)) {
@@ -462,13 +574,16 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
     }
     // Neuen Bankzugang anlegen (Schlüssel aus der Bankleitzahl)
     if (route === "banks" && method === "POST") {
-      requireAdmin(user);
-      const body = BankLoginBody.extend({ blz: z.string().regex(/^\d{8}$/) }).parse(await d.readBody(req));
+      requireAdult(user);
+      const body = BankLoginBody.extend({ blz: z.string().regex(/^\d{8}$/), personal: z.boolean().optional() }).parse(await d.readBody(req));
+      // Nicht-Admins legen immer persönliche Zugänge an; der Admin wählt
+      const personal = user.role !== "admin" || Boolean(body.personal);
       const dir = bankByBlz(body.blz);
       if (!dir && !body.url) throw new HttpError(400, "Für diese Bankleitzahl ist keine FinTS-Adresse bekannt – bitte die Adresse der Bank angeben.");
       if (!body.pin) throw new HttpError(400, "Bitte die PIN eingeben.");
-      const key = keyForBlz(body.blz);
-      const next = { ...config.bank_logins, [key]: { login: body.login, pin: body.pin, blz: body.blz, name: body.name || dir?.name, ...(body.url ? { url: body.url } : {}) } };
+      const key = personal ? `${keyForBlz(body.blz)}_${user.id.replace(/-/g, "").slice(0, 8)}` : keyForBlz(body.blz);
+      if (config.bank_logins[key] && !canManageBank(user, config.bank_logins[key])) throw new HttpError(409, "Für diese Bank gibt es schon einen gemeinsamen Zugang.");
+      const next = { ...config.bank_logins, [key]: { login: body.login, pin: body.pin, blz: body.blz, name: body.name || dir?.name, ...(body.url ? { url: body.url } : {}), ...(personal ? { owner_id: user.id } : {}) } };
       await d.settings.update({ bank_logins: next });
       resetFintsStatus(config.dataDir, key);
       await audit({ agent: "admin", action: "bank_login", level: 1, result: key, user_id: user.id });
@@ -477,8 +592,8 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
     }
     const bankRoute = route.match(/^banks\/([a-z0-9_]{2,40})$/);
     if (bankRoute && method === "PUT") {
-      requireAdmin(user);
       const bank = bankRoute[1] as BankKey;
+      if (!canManageBank(user, config.bank_logins[bank])) throw new HttpError(404, "Bankzugang nicht gefunden");
       const body = BankLoginBody.parse(await d.readBody(req));
       const pin = body.pin || config.bank_logins[bank]?.pin;
       if (!pin) throw new HttpError(400, "Bitte die PIN eingeben.");
@@ -491,8 +606,8 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       return true;
     }
     if (bankRoute && method === "DELETE") {
-      requireAdmin(user);
       const bank = bankRoute[1] as BankKey;
+      if (!canManageBank(user, config.bank_logins[bank])) throw new HttpError(404, "Bankzugang nicht gefunden");
       const next = { ...config.bank_logins };
       delete next[bank];
       await d.settings.update({ bank_logins: next });
@@ -502,12 +617,13 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
     }
     const bankTest = route.match(/^banks\/([a-z0-9_]{2,40})\/test$/);
     if (bankTest && method === "POST") {
-      requireAdmin(user);
+      requireAdult(user);
       const bank = bankTest[1] as BankKey;
+      // Gespeicherte Angaben nur für ihre Verwalter; sonst zählen nur die mitgeschickten (z. B. eigener Zugang bei derselben Bank)
       const body = BankLoginBody.extend({ blz: z.string().regex(/^\d{8}$/).optional(), fints_product_id: z.string().optional() })
         .extend({ async: z.boolean().optional() })
         .partial().parse(await d.readBody(req));
-      const saved = config.bank_logins[bank];
+      const saved = canManageBank(user, config.bank_logins[bank]) ? config.bank_logins[bank] : undefined;
       const login = body.login || saved?.login;
       const pin = body.pin || saved?.pin;
       if (!login || !pin) throw new HttpError(400, "Bitte Anmeldename und PIN eingeben.");
@@ -523,12 +639,18 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
         if (body.fints_product_id) config.fints_product_id = body.fints_product_id;
         try {
           const me = (await listUsers()).find((u) => u.id === user.id);
-          return await d.fints.test(bank, blz!, { login, pin, url: body.url || saved?.url }, {
+          const r = await d.fints.test(bank, blz!, { login, pin, url: body.url || saved?.url }, {
             onBankApproval: async (text) => {
               onApproval?.();
               if (me?.notify_service) await d.ha.notify(me.notify_service, "Banking-App öffnen", `${bankInfo(config, bank).name}: ${text}`);
             },
           });
+          // Gespeicherter Zugang mit denselben Angaben: gefundene Konten gleich übernehmen
+          let imported = 0;
+          if (saved && saved.login === login) {
+            try { imported = await importAccounts(config, bank, r.accounts ?? []); } catch (e) { log.warn("Konten nicht übernommen", e); }
+          }
+          return { ...r, imported };
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
           // „fetch failed“ = Server gar nicht erreichbar (falsche oder veraltete Adresse)
@@ -557,9 +679,19 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       json(res, 200, await runTest());
       return true;
     }
+    // Konten aus einem Verbindungstest übernehmen (z. B. direkt nach dem Anlegen eines Zugangs)
+    const bankImport = route.match(/^banks\/([a-z0-9_]{2,40})\/import$/);
+    if (bankImport && method === "POST") {
+      const bank = bankImport[1] as BankKey;
+      if (!config.bank_logins[bank] || !canManageBank(user, config.bank_logins[bank])) throw new HttpError(404, "Bankzugang nicht gefunden");
+      const body = z.object({ accounts: z.array(z.object({ iban: z.string(), name: z.string().optional().nullable() })).max(50) }).parse(await d.readBody(req));
+      const imported = await importAccounts(config, bank, body.accounts.map((a) => ({ iban: a.iban, name: a.name ?? undefined })));
+      json(res, 200, { ok: true, imported });
+      return true;
+    }
     const bankJob = route.match(/^banks\/test-jobs\/([0-9a-f-]{36})$/);
     if (bankJob && method === "GET") {
-      requireAdmin(user);
+      requireAdult(user);
       const job = bankJobs.get(bankJob[1]);
       if (!job || job.user_id !== user.id) throw new HttpError(404, "Test nicht gefunden – bitte neu starten");
       json(res, 200, { status: job.status, approval: job.approval, result: job.result ?? null, error: job.error ?? null });

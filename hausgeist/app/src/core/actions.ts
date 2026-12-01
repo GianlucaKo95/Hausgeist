@@ -5,7 +5,7 @@ import { db, audit, listUsers } from "./db.js";
 import { canApproveAction, formatEuro, type ActionKind, type AppUser } from "./checks.js";
 import type { Config } from "./config.js";
 import type { HomeAssistant } from "../adapters/homeassistant.js";
-import type { AppleCalendar } from "../adapters/calendar.js";
+import type { AppleAccounts } from "../adapters/calendar.js";
 import { sendMail } from "../adapters/mail.js";
 import { logger } from "./log.js";
 
@@ -73,7 +73,7 @@ export class ActionService {
   constructor(
     private readonly config: Config,
     private readonly ha: HomeAssistant,
-    private readonly calendar: AppleCalendar,
+    private readonly calendar: AppleAccounts,
     private readonly pc?: WindowsPc,
     private readonly fritz?: FritzBox,
   ) {}

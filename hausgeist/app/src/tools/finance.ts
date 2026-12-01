@@ -59,7 +59,7 @@ export function financeTools(ctx: ToolContext) {
     tool("list_accounts_and_payees", "Eigene Konten und bekannte Zahlungsempfänger anzeigen.", {}, safe(async () => {
       requireAdult(ctx);
       const [{ data: accounts }, { data: payees }] = await Promise.all([
-        db().from("accounts").select("label, bank, is_default, match_names"),
+        db().from("accounts").select("label, bank, is_default, match_names, holder_id").or(`holder_id.is.null,holder_id.eq.${ctx.user.id}`),
         db().from("payees").select("name, ibans"),
       ]);
       return ok({ accounts, payees });
@@ -96,20 +96,16 @@ export function financeTools(ctx: ToolContext) {
       label: z.string().describe("z. B. Sparkasse Giro"),
       bank: z.string().optional().describe("Bankzugang (Schlüssel) – leer lassen, wird aus der IBAN bestimmt"),
       iban: z.string(),
-      holder: z.string().optional().describe("Name des Inhabers aus dem Haushalt"),
+      only_me: z.boolean().default(false).describe("Persönliches Konto nur für mich (unsichtbar für andere, nur ich gebe Zahlungen frei)"),
       match_names: z.array(z.string()).default([]).describe("Namen auf Rechnungen, die von diesem Konto bezahlt werden"),
       is_default: z.boolean().default(false),
     }, safe(async (a) => {
       requireAdmin(ctx);
       if (!isValidIban(a.iban)) throw new Error("IBAN ist ungültig");
-      let holder: string | null = null;
-      if (a.holder) {
-        const { data } = await db().from("users").select("id").ilike("name", a.holder).maybeSingle();
-        holder = data?.id ?? null;
-      }
-      if (a.is_default) await db().from("accounts").update({ is_default: false }).eq("is_default", true);
+      const holder: string | null = a.only_me ? ctx.user.id : null;
+      if (a.is_default && !holder) await db().from("accounts").update({ is_default: false }).eq("is_default", true);
       const { error } = await db().from("accounts").insert({
-        label: a.label, bank: a.bank || loginForIban(ctx.config, a.iban) || keyForBlz(normalizeIban(a.iban).slice(4, 12)), iban: normalizeIban(a.iban), holder_id: holder, match_names: a.match_names, is_default: a.is_default,
+        label: a.label, bank: a.bank || loginForIban(ctx.config, a.iban) || keyForBlz(normalizeIban(a.iban).slice(4, 12)), iban: normalizeIban(a.iban), holder_id: holder, match_names: a.match_names, is_default: a.is_default && !holder,
       });
       if (error) throw error;
       return ok(`Konto ${a.label} angelegt`);

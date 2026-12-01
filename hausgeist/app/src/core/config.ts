@@ -16,6 +16,7 @@ const Mailbox = z.object({
 
 const Calendar = z.object({ name: z.string(), owner: z.string() });
 const CalendarFeed = z.object({ name: z.string(), url: z.string(), owner: z.string().default("shared") });
+const PersonalIcloud = z.object({ user_id: z.string().uuid(), name: z.string().min(1).max(40), user: z.string(), app_password: z.string() });
 const HaCalendar = z.object({ name: z.string(), entity_id: z.string().regex(/^calendar\.[a-z0-9_]+$/), owner: z.string().default("shared") });
 
 /** Schlüssel eines Bankzugangs: „blz_12345678“ (neu) oder die alten festen Namen. */
@@ -27,6 +28,8 @@ const BankLogin = z.object({
   url: z.string().url().optional(),
   name: z.string().max(80).optional(),
   blz: z.string().regex(/^\d{8}$/).optional(),
+  /** Persönlicher Zugang: nur diese Person (Benutzer-ID) sieht und nutzt ihn. Ohne = Haushalt (Admin). */
+  owner_id: z.string().uuid().optional(),
 });
 export type BankLoginConfig = z.infer<typeof BankLogin>;
 const BankLogins = z.record(z.string().regex(BANK_KEY), BankLogin);
@@ -92,6 +95,7 @@ export const Options = z.object({
   mailboxes: z.array(Mailbox).default([]),
   icloud_user: z.string().default(""),
   icloud_app_password: z.string().default(""),
+  icloud_personal: z.array(PersonalIcloud).default([]),
   calendars: z.array(Calendar).default([]),
   calendar_feeds: z.array(CalendarFeed).default([]),
   ha_calendars: z.array(HaCalendar).default([]),
@@ -144,6 +148,7 @@ export const AppSettings = z.object({
   mailboxes: z.array(Mailbox),
   icloud_user: z.string(),
   icloud_app_password: z.string(),
+  icloud_personal: z.array(PersonalIcloud),
   calendars: z.array(Calendar),
   calendar_feeds: z.array(CalendarFeed),
   ha_calendars: z.array(HaCalendar),

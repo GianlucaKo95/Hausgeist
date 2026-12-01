@@ -52,6 +52,14 @@ export function payeeStatus(
 export interface ApprovalRequest {
   amount_cents: number;
   payee_status: PayeeStatus;
+  /** Inhaber des Zahlerkontos: gesetzt = persönliches Konto, nur diese Person entscheidet */
+  account_holder_id?: string | null;
+}
+
+/** Persönliche Konten (mit Inhaber) sieht nur ihr Inhaber; gemeinsame Konten alle Erwachsenen. */
+export function canSeeAccount(user: AppUser, holderId: string | null | undefined): boolean {
+  if (user.role === "child") return false;
+  return !holderId || holderId === user.id;
 }
 
 export type ApprovalDecision = { allowed: true } | { allowed: false; reason: string };
@@ -64,6 +72,12 @@ export type ApprovalDecision = { allowed: true } | { allowed: false; reason: str
  */
 export function canApprove(user: AppUser, req: ApprovalRequest): ApprovalDecision {
   if (user.role === "child") return { allowed: false, reason: "Kinder können keine Zahlungen freigeben." };
+  // Persönliches Konto: entscheidet ausschließlich der Inhaber (auch nicht der Admin)
+  if (req.account_holder_id) {
+    return req.account_holder_id === user.id
+      ? { allowed: true }
+      : { allowed: false, reason: "Zahlung von einem persönlichen Konto – nur die Inhaberin bzw. der Inhaber kann freigeben." };
+  }
   if (req.payee_status !== "known" && user.role !== "admin")
     return { allowed: false, reason: "Neue oder geänderte IBAN – nur der Admin kann freigeben." };
   if (user.role === "adult" && req.amount_cents > user.approval_limit_cents)

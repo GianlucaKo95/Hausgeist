@@ -21,7 +21,7 @@ import { Routines } from "./core/scheduler.js";
 import { initUploads } from "./core/uploads.js";
 import { SettingsStore } from "./core/settings.js";
 import { HomeAssistant } from "./adapters/homeassistant.js";
-import { AppleCalendar, CalendarHub } from "./adapters/calendar.js";
+import { AppleAccounts, AppleCalendar, CalendarHub } from "./adapters/calendar.js";
 import { Paperless } from "./adapters/paperless.js";
 import { DryRunProvider, FinTSProvider, SwitchingProvider } from "./adapters/payment.js";
 import { CommunicationAgent } from "./agents/communication.js";
@@ -78,7 +78,7 @@ async function main() {
   if (waiting) { waiting.closeAllConnections(); await new Promise((r) => waiting!.close(r)); }
 
   if (!config.supervisorToken) log.error("Kein Supervisor-Token gefunden – Home Assistant ist nicht erreichbar (homeassistant_api in config.yaml prüfen)");
-  const apple = new AppleCalendar(config);
+  const apple = new AppleAccounts(config, new AppleCalendar(config));
   const paperless = new Paperless(config);
   const fritz = new FritzBox(config);
   const pc = new WindowsPc(config);
@@ -142,7 +142,7 @@ async function main() {
   }
   settings.onChange(async (changed) => {
     if (changed.includes("mailboxes")) await communication.restart();
-    if (changed.includes("icloud_user") || changed.includes("icloud_app_password")) apple.reset();
+    if (changed.includes("icloud_user") || changed.includes("icloud_app_password") || changed.includes("icloud_personal")) apple.reset();
     if (changed.includes("fritzbox")) fritz.reset();
     if (changed.includes("bring")) bring.reset();
   });

@@ -205,9 +205,11 @@ ${events.map((e, i) => describe(i, e, hub.ownerOf(e.calendar))).join("\n")}`;
     if (Number.isNaN(at.getTime()) || at.getTime() < Date.now() - 60_000) continue;
     // Muss vor dem Termin liegen (ganztägig: bis zum Mittag des Tages)
     if (at.getTime() >= start.getTime() + (ev.allDay ? 12 * 3_600_000 : 0)) continue;
-    const targets = r.person.toLowerCase() === "alle"
+    const targets = (r.person.toLowerCase() === "alle"
       ? users.filter((u) => u.role !== "child")
-      : users.filter((u) => u.name.toLowerCase() === r.person.toLowerCase());
+      : users.filter((u) => u.name.toLowerCase() === r.person.toLowerCase()))
+      // Termine aus persönlichen iCloud-Kalendern nur für ihre Inhaber
+      .filter((u) => !ev.private_to || u.id === ev.private_to);
     const key = `${ev.uid ?? `${ev.calendar}|${ev.title}`}|${ev.start.slice(0, 10)}|${r.kind}`;
     for (const u of targets) {
       const { data } = await db().from("reminders").upsert(

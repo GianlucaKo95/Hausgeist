@@ -355,6 +355,7 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
             if (hit && now - hit.at < 120_000) return hit.events;
             const evs = await cal.events(new Date(now - 3_600_000).toISOString(), new Date(now + 48 * 3_600_000).toISOString());
             const list = evs
+              .filter((e) => !e.private_to || e.private_to === user.id)
               .filter((e) => (e.allDay ? new Date(e.start).getTime() + 86_400_000 : new Date(e.end ?? e.start).getTime()) > now)
               .sort((x, y) => x.start.localeCompare(y.start))
               .slice(0, 5)
@@ -384,18 +385,22 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
         if (user.role === "child") return json(res, 200, { payments: [], actions: [] });
         const [{ data: pays }, { data: acts }] = await Promise.all([
           db().from("approvals")
-            .select("id, amount_cents, iban, reference, payee_status, created_at, accounts(label), invoices(issuer, due_date, recipient_name, review_note)")
+            .select("id, amount_cents, iban, reference, payee_status, created_at, accounts(label, holder_id), invoices(issuer, due_date, recipient_name, review_note)")
             .eq("status", "pending").order("created_at"),
           db().from("actions").select("id, kind, summary, amount_cents, payload, created_at").eq("status", "pending").order("created_at"),
         ]);
-        const payments = (pays ?? []).map((p) => {
+        const payments = (pays ?? []).filter((p) => {
+          // Zahlungen von persönlichen Konten anderer bleiben unsichtbar
+          const acc = p.accounts as unknown as { holder_id: string | null } | null;
+          return !acc?.holder_id || acc.holder_id === user.id;
+        }).map((p) => {
           const inv = p.invoices as unknown as { issuer: string; due_date: string | null; recipient_name: string | null; review_note: string | null } | null;
-          const acc = p.accounts as unknown as { label: string } | null;
+          const acc = p.accounts as unknown as { label: string; holder_id: string | null } | null;
           return {
             id: p.id, issuer: inv?.issuer ?? "?", amount_cents: p.amount_cents, iban: p.iban, reference: p.reference,
             payee_status: p.payee_status, due_date: inv?.due_date ?? null, recipient_name: inv?.recipient_name ?? null,
             note: inv?.review_note ?? null, account: acc?.label ?? null, created_at: p.created_at,
-            can_decide: canApprove(user, { amount_cents: p.amount_cents, payee_status: p.payee_status }).allowed,
+            can_decide: canApprove(user, { amount_cents: p.amount_cents, payee_status: p.payee_status, account_holder_id: acc?.holder_id ?? null }).allowed,
           };
         });
         const actionList = [];

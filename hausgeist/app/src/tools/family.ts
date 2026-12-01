@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db } from "../core/db.js";
 import { ok, safe, findUser, requireAdult, type ToolContext } from "./context.js";
 import { whereIs, zones, normZone, Travel, leaveAt, isOnlineLocation } from "../core/location.js";
+import { visibleTo } from "../adapters/calendar.js";
 
 export function familyTools(ctx: ToolContext) {
   /** Wem gehört ein Kalender laut Konfiguration? "shared" = Familienkalender. */
@@ -12,6 +13,11 @@ export function familyTools(ctx: ToolContext) {
   /** Ändern/Löschen nur im eigenen oder gemeinsamen Kalender. */
   const mayEdit = (calendar: string) => {
     requireAdult(ctx);
+    const priv = ctx.calendar.apple.privateOwner(calendar);
+    if (priv) {
+      if (priv !== ctx.user.id) throw new Error(`Kalender „${calendar}“ nicht gefunden`);
+      return;
+    }
     const owner = ownerOf(calendar);
     if (!(owner === "shared" || owner?.toLowerCase() === ctx.user.name.toLowerCase()))
       throw new Error(`„${calendar}“ gehört ${owner ?? "jemand anderem"} – ändern oder löschen nur im eigenen oder gemeinsamen Kalender`);
@@ -110,7 +116,7 @@ export function familyTools(ctx: ToolContext) {
 
     tool("list_calendars", "Verfügbare Kalender (Apple, Abos wie Abfuhrkalender, Home Assistant), wem sie gehören und ob man eintragen kann.", {}, safe(async () => {
       if (!ctx.calendar.enabled) return ok("Kein Kalender konfiguriert (icloud_*, calendar_feeds, ha_calendars).");
-      return ok(await ctx.calendar.listCalendars());
+      return ok(await ctx.calendar.listCalendars(ctx.user.id));
     })),
 
     tool("list_events", "Termine in einem Zeitraum.", {
@@ -120,9 +126,10 @@ export function familyTools(ctx: ToolContext) {
     }, safe(async (a) => {
       if (!ctx.calendar.enabled) return ok("Kein Kalender konfiguriert.");
       const from = parseBerlin(a.from).toISOString(), to = parseBerlin(a.to).toISOString();
-      const evs = await ctx.calendar.events(from, to, a.calendars);
+      // Persönliche iCloud-Kalender anderer sind unsichtbar
+      const evs = (await ctx.calendar.events(from, to, a.calendars)).filter(visibleTo(ctx.user.id));
       // Uhrzeit fertig in deutscher Zeit mitgeben, damit nichts umgerechnet werden muss
-      return ok(evs.map(({ ref, ...e }) => ({
+      return ok(evs.map(({ ref, private_to: _p, ...e }) => ({
         ...e,
         // termin_id nur bei Apple-Terminen ohne Serie – damit lassen sie sich ändern/löschen
         termin_id: ref && !e.recurring ? Buffer.from(ref).toString("base64url") : undefined,
@@ -139,8 +146,10 @@ export function familyTools(ctx: ToolContext) {
       notes: z.string().optional(),
     }, safe(async (a) => {
       if (!ctx.calendar.apple.enabled) throw new Error("Apple-Kalender ist nicht konfiguriert – eintragen geht nur dort");
+      const priv = ctx.calendar.apple.privateOwner(a.calendar);
+      if (priv && priv !== ctx.user.id) throw new Error(`Kalender „${a.calendar}“ nicht gefunden`);
       const owner = ownerOf(a.calendar);
-      const mine = owner === "shared" || owner?.toLowerCase() === ctx.user.name.toLowerCase();
+      const mine = Boolean(priv) || owner === "shared" || owner?.toLowerCase() === ctx.user.name.toLowerCase();
       const ev = { calendar: a.calendar, title: a.title, start: berlinIso(parseBerlin(a.start)), end: berlinIso(parseBerlin(a.end)), location: a.location ?? null, notes: a.notes ?? null };
       if (mine) {
         await ctx.calendar.apple.createEvent(a.calendar, ev);

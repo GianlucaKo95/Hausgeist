@@ -63,7 +63,7 @@ struct SettingsView: View {
                 switch screen {
                 case "people": PeopleView()
                 case "calendars": CalendarsAdminView()
-                case "accounts": AccountsView()
+                case "accounts": AccountsView(me: me)
                 case "smarthome": SmartHomeView()
                 case "routines": RoutinesView()
                 case "bring": BringView()

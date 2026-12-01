@@ -3,24 +3,37 @@ import SwiftUI
 /// Zustand des Online-Bankings. Gehört der Seite (nicht dem Abschnitt), damit das Bearbeiten-Fenster
 /// nicht wieder zugeht, wenn die Liste beim ersten Laden neu aufgebaut wird.
 @MainActor @Observable final class BankingModel {
-    var settings: AdminSettings?
+    /// Admin: Produkt-ID, Schalter für echte Überweisungen und gemeinsame Zugänge. Sonst nur eigene Zugänge.
+    let admin: Bool
+    var banks: [BankLogin]?
+    var outdated = false
     var productId = ""
     var live = false
     var editing: BankLogin?
     var adding = false
     var error: String?
+    /// Wird nach dem Sichern/Testen aufgerufen, damit die Kontenliste neu lädt.
+    var onAccountsChanged: (() async -> Void)?
+
+    init(admin: Bool = true) { self.admin = admin }
 
     func load(_ auth: AuthService) async {
         do {
-            let s = try await APIClient(auth: auth).adminSettings()
-            settings = s
-            productId = s.fints_product_id ?? ""
-            live = s.payment_mode == "fints"
+            let api = APIClient(auth: auth)
+            if admin {
+                let s = try await api.adminSettings()
+                productId = s.fints_product_id ?? ""
+                live = s.payment_mode == "fints"
+                banks = s.banks
+                outdated = s.banks == nil
+            } else {
+                banks = try await api.banks()
+            }
             error = nil
         } catch { self.error = error.localizedDescription }
     }
 
-    func isNew(_ b: BankLogin) -> Bool { !(settings?.banks ?? []).contains { $0.bank == b.bank } }
+    func isNew(_ b: BankLogin) -> Bool { !(banks ?? []).contains { $0.bank == b.bank } }
 }
 
 extension View {
@@ -29,7 +42,10 @@ extension View {
         @Bindable var m = model
         return self
             .sheet(item: $m.editing) { b in
-                BankLoginForm(bank: b, productId: model.productId, isNew: model.isNew(b)) { await model.load(auth) }
+                BankLoginForm(bank: b, productId: model.productId, isNew: model.isNew(b), admin: model.admin) {
+                    await model.load(auth)
+                    await model.onAccountsChanged?()
+                }
             }
             .sheet(isPresented: $m.adding) {
                 BankSearchView { picked in
@@ -49,18 +65,24 @@ struct OnlineBankingSection: View {
     var body: some View {
         Section {
             ErrorBanner(text: model.error)
-            if let settings = model.settings, let banks = settings.banks {
-                LabeledContent("Produkt-ID") {
-                    TextField("aus der FinTS-Registrierung", text: $model.productId)
-                        .multilineTextAlignment(.trailing)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .onSubmit { Task { await save(SettingsPatch(fints_product_id: model.productId)) } }
+            if let banks = model.banks {
+                if model.admin {
+                    LabeledContent("Produkt-ID") {
+                        TextField("aus der FinTS-Registrierung", text: $model.productId)
+                            .multilineTextAlignment(.trailing)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .onSubmit { Task { await save(SettingsPatch(fints_product_id: model.productId)) } }
+                    }
                 }
                 ForEach(banks) { b in
                     Button { model.editing = b } label: {
                         HStack {
                             Text(b.name).foregroundStyle(.primary)
+                            if model.admin && b.personal == true {
+                                Image(systemName: "lock").font(.caption).foregroundStyle(.secondary)
+                                    .accessibilityLabel("Nur für mich")
+                            }
                             Spacer()
                             Text(b.login.isEmpty ? "nicht eingerichtet" : b.login)
                                 .font(.callout).foregroundStyle(b.login.isEmpty ? .secondary : .primary)
@@ -70,12 +92,14 @@ struct OnlineBankingSection: View {
                     .buttonStyle(.plain)
                 }
                 Button("Bank hinzufügen", systemImage: "plus") { model.adding = true }
-                Toggle("Echte Überweisungen", isOn: Binding(
-                    get: { model.live },
-                    set: { on in
-                        if on { confirmLive = true } else { Task { await setLive(false) } }
-                    }))
-            } else if model.settings != nil {
+                if model.admin {
+                    Toggle("Echte Überweisungen", isOn: Binding(
+                        get: { model.live },
+                        set: { on in
+                            if on { confirmLive = true } else { Task { await setLive(false) } }
+                        }))
+                }
+            } else if model.outdated {
                 Text("Bitte das Add-on auf Version 0.9.0 aktualisieren.").foregroundStyle(.secondary)
             } else {
                 ProgressView()
@@ -83,7 +107,9 @@ struct OnlineBankingSection: View {
         } header: {
             Text("Online-Banking (FinTS)")
         } footer: {
-            Text("Jede deutsche Bank mit Online-Banking (FinTS) lässt sich hinzufügen. Zugangsdaten und PIN bleiben auf dem Pi. Freigegeben wird jede Überweisung zusätzlich in der Banking-App der Bank – der Hausgeist sieht nie eine TAN. Solange „Echte Überweisungen“ aus ist, läuft alles im Testmodus.")
+            Text(model.admin
+                 ? "Jede deutsche Bank mit Online-Banking (FinTS) lässt sich hinzufügen. Nach einem erfolgreichen Test übernimmt der Hausgeist die gefundenen Konten. Zugangsdaten und PIN bleiben auf dem Pi. Freigegeben wird jede Überweisung zusätzlich in der Banking-App der Bank – der Hausgeist sieht nie eine TAN. Solange „Echte Überweisungen“ aus ist, läuft alles im Testmodus."
+                 : "Deine Bankzugänge sieht und nutzt nur du. Nach einem erfolgreichen Test übernimmt der Hausgeist deine Konten. Zugangsdaten und PIN bleiben auf dem Pi; jede Überweisung gibst du zusätzlich in der Banking-App frei.")
         }
         .alert("Echte Überweisungen einschalten?", isPresented: $confirmLive) {
             Button("Einschalten", role: .destructive) { Task { await setLive(true) } }
@@ -118,6 +144,7 @@ struct BankLoginForm: View {
     let bank: BankLogin
     let productId: String
     var isNew = false
+    var admin = true
     var onSaved: () async -> Void
 
     @State private var login = ""
@@ -127,6 +154,8 @@ struct BankLoginForm: View {
     @State private var testing = false
     @State private var result: BankTestResult?
     @State private var approvalHint: String?
+    @State private var onlyMe = false
+    @State private var importNote: String?
     @State private var error: String?
 
     private var hint: String {
@@ -141,7 +170,7 @@ struct BankLoginForm: View {
     private var payload: BankLoginSave {
         BankLoginSave(login: login.trimmingCharacters(in: .whitespaces), pin: pin.isEmpty ? nil : pin,
                       url: url.isEmpty ? nil : url, fints_product_id: productId.isEmpty ? nil : productId,
-                      name: bank.name, blz: bank.blz)
+                      name: bank.name, blz: bank.blz, personal: isNew && admin ? onlyMe : nil)
     }
 
     var body: some View {
@@ -152,7 +181,14 @@ struct BankLoginForm: View {
                     TextField("Anmeldename", text: $login)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField(bank.pin_set ? "PIN (gespeichert)" : "PIN", text: $pin)
-                } footer: { Text(hint) }
+                    if isNew && admin {
+                        Toggle("Nur für mich", isOn: $onlyMe)
+                    }
+                } footer: {
+                    Text(isNew && admin
+                         ? "\(hint) „Nur für mich“: Zugang und Konten sieht nur du, Zahlungen davon gibst nur du frei."
+                         : hint)
+                }
 
                 Section {
                     Button {
@@ -175,6 +211,9 @@ struct BankLoginForm: View {
                         }
                         if !result.tanMethods.isEmpty {
                             LabeledContent("TAN-Verfahren", value: result.tanMethods.joined(separator: ", "))
+                        }
+                        if let importNote {
+                            Label(importNote, systemImage: "checkmark.circle").foregroundStyle(.secondary).font(.callout)
                         }
                     }
                 }
@@ -216,6 +255,14 @@ struct BankLoginForm: View {
             }
             approvalHint = nil
             error = nil
+            if let n = result?.imported, n > 0 {
+                importNote = n == 1 ? "1 Konto übernommen" : "\(n) Konten übernommen"
+                await onSaved()
+            } else if isNew, let r = result, !r.accounts.isEmpty {
+                importNote = "Konten werden beim Sichern übernommen"
+            } else if result != nil {
+                importNote = "Alle Konten sind schon angelegt"
+            }
         } catch {
             approvalHint = nil
             result = nil
@@ -226,8 +273,15 @@ struct BankLoginForm: View {
     private func save() async {
         busy = true; defer { busy = false }
         do {
-            if isNew { try await APIClient(auth: auth).createBankLogin(payload) }
-            else { try await APIClient(auth: auth).saveBankLogin(bank: bank.bank, payload) }
+            let api = APIClient(auth: auth)
+            if isNew {
+                let key = try await api.createBankLogin(payload)
+                // Beim Test gefundene Konten gleich übernehmen
+                if let key, let r = result, !r.accounts.isEmpty { _ = try? await api.importBankAccounts(bank: key, r.accounts) }
+            } else {
+                try await api.saveBankLogin(bank: bank.bank, payload)
+                if let r = result, !r.accounts.isEmpty { _ = try? await api.importBankAccounts(bank: bank.bank, r.accounts) }
+            }
             await onSaved()
             dismiss()
         } catch { self.error = error.localizedDescription }

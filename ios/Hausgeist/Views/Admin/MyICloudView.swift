@@ -1,0 +1,100 @@
+import SwiftUI
+
+/// Eigener iCloud-Kalender: nur für mich sichtbar – Termine, Erinnerungen und „Jetzt losfahren“ nur für mich.
+struct MyICloudView: View {
+    @Environment(AuthService.self) private var auth
+    @State private var user = ""
+    @State private var password = ""
+    @State private var passwordSet = false
+    @State private var prefix: String?
+    @State private var calendars: [String] = []
+    @State private var loading = true
+    @State private var busy = false
+    @State private var error: String?
+    @State private var confirmRemove = false
+
+    var body: some View {
+        Form {
+            ErrorBanner(text: error)
+            Section {
+                TextField("Apple-ID (E-Mail)", text: $user)
+                    .textContentType(.username)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField(passwordSet ? "App-Passwort (gespeichert)" : "App-spezifisches Passwort", text: $password)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button {
+                    Task { await save() }
+                } label: {
+                    HStack {
+                        Text(passwordSet ? "Speichern und neu verbinden" : "Verbinden")
+                        if busy { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(busy || user.isEmpty || (password.isEmpty && !passwordSet))
+            } footer: {
+                Text("Das App-Passwort legst du unter account.apple.com → Anmeldung und Sicherheit → App-spezifische Passwörter an. Es bleibt auf dem Pi.")
+            }
+
+            if !calendars.isEmpty {
+                Section {
+                    ForEach(calendars, id: \.self) { name in
+                        Label(name, systemImage: "calendar")
+                    }
+                } header: {
+                    Text("Deine Kalender")
+                } footer: {
+                    Text("Nur du siehst diese Termine – auch im Chat, im Morgen-Briefing und bei „Jetzt losfahren“. Beim Hausgeist heißen sie „\(prefix ?? "Name: ")…“.")
+                }
+            }
+
+            if passwordSet {
+                Section {
+                    Button("iCloud-Zugang entfernen", role: .destructive) { confirmRemove = true }
+                }
+            }
+        }
+        .navigationTitle("Mein iCloud-Kalender")
+        .navigationBarTitleDisplayMode(.inline)
+        .overlay { if loading { ProgressView() } }
+        .task { await load() }
+        .confirmationDialog("iCloud-Zugang entfernen?", isPresented: $confirmRemove, titleVisibility: .visible) {
+            Button("Entfernen", role: .destructive) { Task { await remove() } }
+        } message: {
+            Text("Der Hausgeist sieht deine iCloud-Termine danach nicht mehr.")
+        }
+    }
+
+    private func load() async {
+        defer { loading = false }
+        do {
+            let r = try await APIClient(auth: auth).myICloud()
+            user = r.user
+            passwordSet = r.password_set
+            prefix = r.prefix
+            calendars = r.calendars
+            error = nil
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func save() async {
+        busy = true; defer { busy = false }
+        do {
+            calendars = try await APIClient(auth: auth).saveMyICloud(user: user.trimmingCharacters(in: .whitespaces), password: password)
+            password = ""
+            passwordSet = true
+            error = nil
+            await load()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func remove() async {
+        do {
+            try await APIClient(auth: auth).deleteMyICloud()
+            user = ""; password = ""; passwordSet = false; calendars = []; prefix = nil
+            error = nil
+        } catch { self.error = error.localizedDescription }
+    }
+}

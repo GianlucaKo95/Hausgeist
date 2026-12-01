@@ -19,6 +19,8 @@ export interface CalendarEvent {
   recurring?: boolean;
   /** Nur Apple-Kalender: Adresse des Kalenderobjekts – zum Ändern/Löschen. */
   ref?: string;
+  /** Persönlicher iCloud-Kalender: nur diese Person (Benutzer-ID) sieht den Termin. */
+  private_to?: string;
 }
 
 /** Entfaltet gefaltete iCal-Zeilen und liest die wichtigsten Felder eines VEVENT. */
@@ -256,10 +258,130 @@ export function inRange(ev: CalendarEvent, fromIso: string, toIso: string): bool
  * ICS-Kalender (z. B. Abfuhrkalender der Stadt) und Kalender aus Home
  * Assistant (z. B. Waste Collection Schedule). Schreiben nur in Apple-Kalender.
  */
+/** Eigener iCloud-Zugang einer Person (nur für sie sichtbar). */
+export interface PersonalIcloud { user_id: string; name: string; user: string; app_password: string }
+
+/** Darf diese Person den Termin sehen? (persönliche iCloud-Termine nur ihr Inhaber) */
+export const visibleTo = (userId: string | null | undefined) => (e: CalendarEvent) => !e.private_to || e.private_to === userId;
+
+/**
+ * Haushalts-iCloud plus persönliche iCloud-Zugänge. Persönliche Kalender heißen „Name: Kalender“,
+ * ihre Termine tragen private_to und ihre Adressen das Präfix „p:<id>|“.
+ */
+export class AppleAccounts {
+  private personal = new Map<string, { sig: string; cal: AppleCalendar; p: PersonalIcloud }>();
+
+  constructor(private readonly config: Config, readonly main: AppleCalendar) {}
+
+  private list(): { cal: AppleCalendar; p: PersonalIcloud }[] {
+    const want = (this.config.icloud_personal ?? []).filter((p) => p.user && p.app_password);
+    for (const id of [...this.personal.keys()]) if (!want.some((p) => p.user_id === id)) this.personal.delete(id);
+    for (const p of want) {
+      const sig = `${p.user}|${p.app_password}`;
+      const cur = this.personal.get(p.user_id);
+      if (!cur || cur.sig !== sig) this.personal.set(p.user_id, { sig, p, cal: new AppleCalendar({ ...this.config, icloud_user: p.user, icloud_app_password: p.app_password }) });
+      else cur.p = p;
+    }
+    return [...this.personal.values()];
+  }
+
+  get enabled(): boolean { return this.main.enabled || this.list().length > 0; }
+
+  reset(): void { this.main.reset(); this.personal.clear(); }
+
+  private static prefix = (p: PersonalIcloud) => `${p.name}: `;
+
+  /** Persönlicher Zugang, zu dem ein Kalendername gehört (oder null = Haushalt). */
+  private byName(name: string): { cal: AppleCalendar; p: PersonalIcloud; inner: string } | null {
+    for (const x of this.list()) {
+      const pre = AppleAccounts.prefix(x.p);
+      if (name.toLowerCase().startsWith(pre.toLowerCase())) return { ...x, inner: name.slice(pre.length) };
+    }
+    return null;
+  }
+
+  private byRef(ref: string): { cal: AppleCalendar; p: PersonalIcloud | null; inner: string } {
+    const m = ref.match(/^p:([^|]+)\|(.+)$/);
+    if (!m) return { cal: this.main, p: null, inner: ref };
+    const x = this.list().find((y) => y.p.user_id === m[1]);
+    if (!x) throw new Error("Der persönliche iCloud-Zugang zu diesem Termin ist nicht mehr hinterlegt");
+    return { cal: x.cal, p: x.p, inner: m[2] };
+  }
+
+  /** Kalender mit Besitzer-ID (null = Haushalt). viewer: nur Haushalt + eigene. */
+  async calendars(viewer?: string | null): Promise<{ name: string; private_to: string | null }[]> {
+    const out: { name: string; private_to: string | null }[] = [];
+    if (this.main.enabled) for (const n of await this.main.listCalendars()) out.push({ name: n, private_to: null });
+    for (const x of this.list()) {
+      if (viewer !== undefined && viewer !== x.p.user_id) continue;
+      try {
+        for (const n of await x.cal.listCalendars()) out.push({ name: AppleAccounts.prefix(x.p) + n, private_to: x.p.user_id });
+      } catch { /* einzelner Zugang gestört – die anderen weiter anzeigen */ }
+    }
+    return out;
+  }
+
+  async listCalendars(): Promise<string[]> { return (await this.calendars()).map((c) => c.name); }
+
+  /** Inhaber eines Kalendernamens (persönlich) oder null. */
+  privateOwner(name: string): string | null { return this.byName(name)?.p.user_id ?? null; }
+
+  async events(fromIso: string, toIso: string, names?: string[]): Promise<CalendarEvent[]> {
+    const all: CalendarEvent[] = [];
+    const errors: string[] = [];
+    const mainNames = names?.filter((n) => !this.byName(n));
+    if (this.main.enabled && (!names?.length || mainNames?.length)) {
+      try { all.push(...(await this.main.events(fromIso, toIso, names?.length ? mainNames : undefined))); }
+      catch (e) { errors.push(e instanceof Error ? e.message : String(e)); }
+    }
+    for (const x of this.list()) {
+      const pre = AppleAccounts.prefix(x.p);
+      const mine = names?.filter((n) => n.toLowerCase().startsWith(pre.toLowerCase())).map((n) => n.slice(pre.length));
+      if (names?.length && !mine?.length) continue;
+      try {
+        const evs = await x.cal.events(fromIso, toIso, mine?.length ? mine : undefined);
+        all.push(...evs.map((e) => ({ ...e, calendar: pre + e.calendar, private_to: x.p.user_id, ref: e.ref ? `p:${x.p.user_id}|${e.ref}` : undefined })));
+      } catch (e) {
+        errors.push(`${x.p.name}: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+    if (errors.length && !all.length) throw new Error(errors.join("; "));
+    const t = (v: string) => new Date(v.length === 10 ? `${v}T00:00:00` : v).getTime();
+    return all.sort((a, b) => t(a.start) - t(b.start));
+  }
+
+  async createEvent(calendarName: string, ev: EventInput) {
+    const x = this.byName(calendarName);
+    return x ? x.cal.createEvent(x.inner, ev) : this.main.createEvent(calendarName, ev);
+  }
+
+  async getEvent(ref: string): Promise<CalendarEvent> {
+    const x = this.byRef(ref);
+    const e = await x.cal.getEvent(x.inner);
+    return x.p ? { ...e, calendar: AppleAccounts.prefix(x.p) + e.calendar, private_to: x.p.user_id, ref } : e;
+  }
+
+  async updateEvent(ref: string, ev: EventInput, moveTo?: string) {
+    const x = this.byRef(ref);
+    let target = moveTo;
+    if (moveTo) {
+      const t = this.byName(moveTo);
+      if ((t?.p.user_id ?? null) !== (x.p?.user_id ?? null)) throw new Error("Termine lassen sich nur innerhalb desselben iCloud-Zugangs verschieben");
+      if (t) target = t.inner;
+    }
+    return x.cal.updateEvent(x.inner, ev, target);
+  }
+
+  async deleteEvent(ref: string) {
+    const x = this.byRef(ref);
+    return x.cal.deleteEvent(x.inner);
+  }
+}
+
 export class CalendarHub {
   private feedCache = new Map<string, { at: number; ics: string }>();
 
-  constructor(private readonly config: Config, readonly apple: AppleCalendar, private readonly ha: HomeAssistant) {}
+  constructor(private readonly config: Config, readonly apple: AppleAccounts, private readonly ha: HomeAssistant) {}
 
   get enabled(): boolean {
     return this.apple.enabled || this.config.calendar_feeds.length > 0 || this.config.ha_calendars.length > 0;
@@ -267,6 +389,8 @@ export class CalendarHub {
 
   /** Name → Besitzer ("shared" = ganzer Haushalt). */
   ownerOf(calendar: string): string | null {
+    const personal = (this.config.icloud_personal ?? []).find((p) => calendar.toLowerCase().startsWith(`${p.name}: `.toLowerCase()));
+    if (personal) return personal.name;
     const all = [
       ...this.config.calendars,
       ...this.config.calendar_feeds.map((f) => ({ name: f.name, owner: f.owner })),
@@ -275,9 +399,14 @@ export class CalendarHub {
     return all.find((c) => c.name.toLowerCase() === calendar.toLowerCase())?.owner ?? null;
   }
 
-  async listCalendars(): Promise<{ name: string; source: string; owner: string | null; writable: boolean }[]> {
-    const out: { name: string; source: string; owner: string | null; writable: boolean }[] = [];
-    if (this.apple.enabled) for (const n of await this.apple.listCalendars()) out.push({ name: n, source: "Apple", owner: this.ownerOf(n), writable: true });
+  /** viewer: Benutzer-ID – persönliche iCloud-Kalender anderer bleiben unsichtbar. Ohne viewer nur Haushaltskalender. */
+  async listCalendars(viewer: string | null = null): Promise<{ name: string; source: string; owner: string | null; writable: boolean; personal?: boolean }[]> {
+    const out: { name: string; source: string; owner: string | null; writable: boolean; personal?: boolean }[] = [];
+    if (this.apple.enabled) for (const c of await this.apple.calendars(viewer)) {
+      out.push(c.private_to
+        ? { name: c.name, source: "iCloud (nur für dich)", owner: this.ownerOf(c.name), writable: true, personal: true }
+        : { name: c.name, source: "Apple", owner: this.ownerOf(c.name), writable: true });
+    }
     for (const f of this.config.calendar_feeds) out.push({ name: f.name, source: "Abo (ICS)", owner: f.owner, writable: false });
     for (const c of this.config.ha_calendars) out.push({ name: c.name, source: "Home Assistant", owner: c.owner, writable: false });
     return out;
@@ -302,7 +431,9 @@ export class CalendarHub {
       try {
         const appleNames = await this.apple.listCalendars();
         const sel = appleNames.filter(want);
-        if (sel.length) all.push(...(await this.apple.events(fromIso, toIso, names?.length ? sel : undefined)));
+        if (sel.length || (names?.length && names.some((n) => this.apple.privateOwner(n)))) {
+          all.push(...(await this.apple.events(fromIso, toIso, names?.length ? (sel.length ? sel : names) : undefined)));
+        }
       } catch (e) {
         errors.push(`Apple: ${e instanceof Error ? e.message : e}`);
       }
