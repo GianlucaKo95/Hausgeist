@@ -252,6 +252,9 @@ export class FinTSProvider implements PaymentProvider {
     class Client extends fints.PinTanClient {
       /** Diese Bank verlangt schon für die Kontenliste (HKSPA) die starke Anmeldung (z. B. apoBank). */
       private spaNeedsTan = false;
+      /** Umsatzabruf: Freigabe in der Banking-App abwarten (nur auf ausdrücklichen Wunsch) */
+      hgWait = false;
+      hgHooks?: TransferHooks;
 
       override async accounts(existing?: Fints.Dialog): Promise<Fints.SEPAAccount[]> {
         if (!existing && !this.spaNeedsTan) {
@@ -292,7 +295,24 @@ export class FinTSProvider implements PaymentProvider {
           const segments: unknown[] = [new fints.HKKAZ({ segNo: 3, version: dd.hikazsVersion, account, startDate, endDate, touchdown } as unknown as ConstructorParameters<typeof fints.HKKAZ>[0])];
           if (dd.hktanVersion >= 6) segments.push(tanFor(dd.hktanVersion >= 7 ? 7 : 6, "HKKAZ", 4));
           const request = (this as unknown as { createRequest(d: unknown, s: unknown[]): unknown }).createRequest(dialog, segments);
-          const response = await dd.send(request) as unknown as { findSegments(c: unknown): { bookedTransactions?: string }[]; getTouchdowns(r: unknown): Map<string, string> };
+          type Resp = { findSegments(c: unknown): { bookedTransactions?: string }[]; getTouchdowns(r: unknown): Map<string, string> };
+          let response: Resp;
+          try {
+            response = await dd.send(request) as unknown as Resp;
+          } catch (e) {
+            // Manche Banken (apoBank) wollen für Umsätze jedes Mal eine Freigabe: im selben Dialog abwarten,
+            // die Antwort nach der Freigabe enthält die Umsätze.
+            if (!(e instanceof fints.TanRequiredError) || !e.isDecoupledTan() || !this.hgWait) throw e;
+            await this.hgHooks?.onBankApproval?.(e.challengeText || "Bitte in der Banking-App freigeben.");
+            response = await this.handleDecoupledTanChallenge(e) as unknown as Resp;
+            const approvedId = (e.dialog as unknown as { systemId?: string } | undefined)?.systemId;
+            if (approvedId && approvedId !== "0") systemIds.set(systemKey, approvedId);
+            // Liefert die Bank die Umsätze nicht mit der Freigabe-Antwort, dieselbe Anfrage noch einmal (jetzt freigegeben)
+            if (!response?.findSegments?.(fints.HIKAZ)?.length) {
+              const again = (this as unknown as { createRequest(d: unknown, s: unknown[]): unknown }).createRequest(dialog, segments);
+              response = await dd.send(again) as unknown as Resp;
+            }
+          }
           responses.push(response);
           const next = response.getTouchdowns(request).get("HKKAZ");
           if (!next || next === touchdown) break; // fertig – oder die Bank wiederholt sich
@@ -429,24 +449,27 @@ export class FinTSProvider implements PaymentProvider {
     const wait = opts.wait ?? false;
     try {
       const { client } = this.client(bank, blzFromIban(iban));
+      Object.assign(client, { hgWait: wait, hgHooks: opts.hooks });
       const list = await this.twice(client, () => client.accounts(), opts.hooks, wait, "Konten");
       const clean = iban.replace(/\s+/g, "").toUpperCase();
       const account = list.find((a) => a.iban.replace(/\s+/g, "").toUpperCase() === clean);
       if (!account) throw new Error(`Das Konto ${clean} ist in diesem Bankzugang nicht freigeschaltet.`);
       const statements = await this.twice(client, () => client.statements(account, from, new Date()), opts.hooks, wait, "Umsätze");
-      let balance: AccountData["balance"] = null;
+      // Saldo aus dem Kontoauszug (kostet keine zweite Freigabe); den eigenen Saldoabruf nur versuchen,
+      // wenn keine Freigabe nötig ist – er liefert zusätzlich den verfügbaren Betrag.
+      const last = [...statements].reverse().find((s) => s.closingBalance);
+      let balance: AccountData["balance"] = last?.closingBalance
+        ? { booked_cents: Math.round(last.closingBalance.value * 100) * (last.closingBalance.isCredit ? 1 : -1), available_cents: null, currency: last.closingBalance.currency || "EUR" }
+        : null;
       try {
-        const b = await this.twice(client, () => client.balance(account), opts.hooks, wait, "Kontostand");
+        const b = await this.twice(client, () => client.balance(account), undefined, false, "Kontostand");
         balance = {
           booked_cents: Math.round(b.bookedBalance * 100),
           available_cents: Number.isFinite(b.availableBalance) ? Math.round(b.availableBalance * 100) : null,
           currency: b.currency || "EUR",
         };
       } catch (e) {
-        if (e instanceof NeedsApprovalError) throw e;
-        // Saldo aus dem Kontoauszug, wenn die Bank keinen eigenen Saldoabruf anbietet
-        const last = [...statements].reverse().find((s) => s.closingBalance);
-        if (last?.closingBalance) balance = { booked_cents: Math.round(last.closingBalance.value * 100) * (last.closingBalance.isCredit ? 1 : -1), available_cents: null, currency: last.closingBalance.currency || "EUR" };
+        log.info(`Saldoabruf ${bankInfo(this.config, bank).name}: ${e instanceof NeedsApprovalError ? "nur mit Freigabe – Saldo aus dem Kontoauszug" : e instanceof Error ? e.message : e}`);
       }
       return { balance, transactions: normalizeStatements(clean, statements) };
     } catch (e) {
