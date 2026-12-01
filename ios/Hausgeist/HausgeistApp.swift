@@ -60,6 +60,18 @@ struct RootView: View {
             guard url.scheme == "hausgeist", url.host == "voice" else { return }
             openChat(then: .hgOpenVoice)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .hgPushConversation)) { _ in openPendingConversation() }
+        .onAppear { openPendingConversation() }
+    }
+
+    @MainActor private func openPendingConversation() {
+        guard let id = PushRouting.pendingConversation else { return }
+        PushRouting.pendingConversation = nil
+        Task { @MainActor in
+            // Beim Kaltstart kurz warten, bis der Chat bereit ist
+            try? await Task.sleep(for: .milliseconds(500))
+            openChat(then: .hgOpenConversation, object: id)
+        }
     }
 
     /// Zum Chat wechseln und ihm danach etwas sagen (Sprachchat öffnen, Gespräch laden).

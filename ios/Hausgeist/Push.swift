@@ -7,6 +7,8 @@ extension Notification.Name {
     static let hgOpenVoice = Notification.Name("hgOpenVoice")
     /// Startseite → früheres Gespräch im Chat öffnen (object: Gesprächs-ID)
     static let hgOpenConversation = Notification.Name("hgOpenConversation")
+    /// Push angetippt, die zu einem Gespräch gehört (ID liegt in PushRouting)
+    static let hgPushConversation = Notification.Name("hgPushConversation")
 }
 
 /// Push-Nachrichten direkt vom Hausgeist (statt über die Home-Assistant-App).
@@ -69,6 +71,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 content.body = message
                 try? await UNUserNotificationCenter.current().add(
                     UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+            } else if let conv = response.notification.request.content.userInfo["hg_conversation"] as? String {
+                // Gespräch, das der Hausgeist begonnen hat, direkt öffnen
+                PushRouting.pendingConversation = conv
+                NotificationCenter.default.post(name: .hgPushConversation, object: nil)
             } else if !actions.isEmpty {
                 NotificationCenter.default.post(name: .hgOpenApprovals, object: nil)
             }
@@ -114,4 +120,10 @@ enum PushRegistration {
         guard let t = UserDefaults.standard.string(forKey: key), AppConfig.serverURL != nil else { return }
         try? await APIClient(auth: auth).unregisterDevice(token: t)
     }
+}
+
+
+/// Merkt sich, welches Gespräch eine angetippte Mitteilung öffnen soll – auch wenn die App erst startet.
+@MainActor enum PushRouting {
+    static var pendingConversation: String?
 }

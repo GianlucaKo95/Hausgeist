@@ -331,7 +331,7 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
         await this.convs.add(c, "ghost", reply);
         void this.convs.autoTitle(c, this.config, used, true).catch(() => undefined);
         const text = reply.replace(/[*_#`>]/g, "").replace(/\s+/g, " ");
-        await this.notifyUsers([u], "Hausgeist", text.length > 220 ? `${text.slice(0, 217)}…` : text);
+        if (u.notify_service) await this.ha.notify(u.notify_service, "Hausgeist", text.length > 220 ? `${text.slice(0, 217)}…` : text, [], `conv:${c.id}`);
         await audit({ agent: "routine", action: "wakeup", level: 0, result: "gemeldet", detail: { label: w.agent, instruction: w.instruction.slice(0, 200) } });
       } catch (e) {
         log.warn(`Wecker für ${u.name} fehlgeschlagen`, e);

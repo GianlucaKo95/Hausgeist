@@ -125,6 +125,8 @@ export class ApnsClient {
         ...(tag ? { "thread-id": tag } : {}),
       },
       hg_actions: actions.map((a) => a.action),
+      // Gespräch, das der Hausgeist selbst begonnen hat – Antippen öffnet es direkt
+      ...(tag?.startsWith("conv:") ? { hg_conversation: tag.slice(5) } : {}),
     };
     let delivered = false;
     for (const d of devices) {
