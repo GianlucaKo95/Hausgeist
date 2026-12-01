@@ -9,6 +9,8 @@ import { logger } from "../core/log.js";
 const log = logger("payment");
 const require = createRequire(import.meta.url);
 const fints = require("fints-lib") as typeof Fints;
+// MT940-Leser aus dem Umfeld von fints-lib (gleiche Version wie dort)
+const mt940 = require(require.resolve("mt940-js", { paths: [require.resolve("fints-lib")] })) as { read(b: Buffer): Promise<Fints.Statement[]> };
 
 export interface TransferOrder {
   bank: BankKey;
@@ -272,6 +274,34 @@ export class FinTSProvider implements PaymentProvider {
         const hispa = response.findSegment(fints.HISPA);
         if (!hispa) throw new Error("Die Bank hat keine Kontenliste geliefert.");
         return hispa.accounts;
+      }
+
+      /**
+       * Umsätze seitenweise abrufen. Die Bibliothek schickte bei „weitere Daten vorhanden“ (Aufsetzpunkt, 3040)
+       * immer wieder dieselbe erste Anfrage ohne Aufsetzpunkt – eine Endlosschleife, die den Speicher füllte,
+       * bis der Hausgeist abstürzte (Sparkasse liefert 90 Tage in mehreren Teilen).
+       */
+      override async statements(account: Fints.SEPAAccount, startDate?: Date, endDate?: Date, existing?: Fints.Dialog): Promise<Fints.Statement[]> {
+        const dialog = existing ?? this.createDialog();
+        if (!existing) { await dialog.sync(); await dialog.init(); }
+        const dd = dialog as unknown as DialogInternals & { hikazsVersion: number };
+        const responses: { findSegments(c: unknown): { bookedTransactions?: string }[] }[] = [];
+        let touchdown: string | undefined;
+        for (let page = 0; page < 40; page++) {
+          const segments: unknown[] = [new fints.HKKAZ({ segNo: 3, version: dd.hikazsVersion, account, startDate, endDate, touchdown } as unknown as ConstructorParameters<typeof fints.HKKAZ>[0])];
+          if (dd.hktanVersion >= 6) segments.push(tanFor(dd.hktanVersion >= 7 ? 7 : 6, "HKKAZ", 4));
+          const request = (this as unknown as { createRequest(d: unknown, s: unknown[]): unknown }).createRequest(dialog, segments);
+          const response = await dd.send(request) as unknown as { findSegments(c: unknown): { bookedTransactions?: string }[]; getTouchdowns(r: unknown): Map<string, string> };
+          responses.push(response);
+          const next = response.getTouchdowns(request).get("HKKAZ");
+          if (!next || next === touchdown) break; // fertig – oder die Bank wiederholt sich
+          touchdown = next;
+        }
+        if (!existing) await dialog.end();
+        const booked = responses.flatMap((r) => r.findSegments(fints.HIKAZ)).map((s) => s.bookedTransactions ?? "").join("");
+        if (!booked) return [];
+        const raw = await mt940.read(Buffer.from(booked, "latin1"));
+        return raw.map((st) => ({ ...st, transactions: st.transactions.map((t) => ({ ...t, descriptionStructured: fints.parse86Structured(t.description) })) }));
       }
 
       override createDialog(cfg?: Fints.DialogConfig) {
