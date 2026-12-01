@@ -145,21 +145,35 @@ function statusSegment(version: number, aref: string): unknown {
 }
 
 (function patchDecoupledStatus() {
-  type Mgr = { dialog: DialogInternals & { connection: { send(r: unknown): Promise<{ dialogId: string }> }; tanMethods: unknown[] };
-    status: { transactionReference: string }; _counted?: boolean };
+  type Resp = { dialogId: string; success: boolean; errors: string[]; returnValues(): Map<string, unknown> };
+  type Mgr = { dialog: DialogInternals & { connection: { send(r: unknown): Promise<Resp> }; tanMethods: unknown[] };
+    status: { transactionReference: string }; _counted?: boolean; _mode?: "S" | "2" };
   const proto = (fints as unknown as { DecoupledTanManager: { prototype: Record<string, unknown> } }).DecoupledTanManager.prototype;
-  proto.checkStatus = async function (this: Mgr) {
+  const pending = (r: Resp): Resp => ({ ...r, success: true, errors: [], returnValues: () => new Map([["3956", { code: "3956", message: "Freigabe ausstehend", parameters: [] }]]) });
+  proto.checkStatus = async function (this: Mgr): Promise<Resp> {
     const d = this.dialog;
     // Die auslösende Nachricht wurde gesendet, aber wegen der TAN-Anforderung nicht mitgezählt
     if (!this._counted) { d.msgNo++; this._counted = true; }
+    const mode = this._mode ?? "S";
+    const version = d.hktanVersion >= 7 ? 7 : 6;
     const request = new fints.Request({
       blz: d.blz, name: d.name, pin: d.pin, systemId: d.systemId, dialogId: d.dialogId, msgNo: d.msgNo,
-      segments: [statusSegment(d.hktanVersion >= 7 ? 7 : 6, this.status.transactionReference)],
+      segments: [mode === "S" ? statusSegment(version, this.status.transactionReference) : new fints.HKTAN({ segNo: 3, version, process: "2", aref: this.status.transactionReference })],
       tanMethods: d.tanMethods,
     } as unknown as ConstructorParameters<typeof fints.Request>[0]);
     const response = await d.connection.send(request);
     d.msgNo++;
     if (response.dialogId) d.dialogId = response.dialogId;
+    const codes = [...response.returnValues().keys()];
+    log.info(`Freigabe-Status (Prozess ${mode}): ${codes.join(", ") || "–"}${response.success ? "" : ` – ${response.errors.join("; ").slice(0, 200)}`}`);
+    // Bank kennt die Statusabfrage „S“ nicht (Atruvia/apoBank: 9110 „Unbekannter Aufbau“) → klassisch mit Prozess 2 nachfragen
+    if (mode === "S" && !response.success && codes.some((c) => c === "9110" || c === "9050")) {
+      this._mode = "2";
+      return pending(response);
+    }
+    // Prozess 2 ohne TAN: solange noch nicht in der App freigegeben, antworten manche Banken mit einem Fehler – weiter warten,
+    // nur ein Formatfehler bricht ab
+    if (mode === "2" && !response.success && !codes.some((c) => c === "9110" || c === "9050" || c === "9800")) return pending(response);
     return response;
   };
 })();
