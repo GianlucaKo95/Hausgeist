@@ -558,10 +558,12 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       const q = new URL(req.url ?? "", "http://x").searchParams;
       const id = q.get("account") ?? "";
       const days = Math.min(Math.max(Number(q.get("days") ?? 60) || 60, 1), 400);
+      const acc = (await d.banking.accounts()).find((a) => a.id === id);
+      if (!acc || (acc.holder_id && acc.holder_id !== user.id)) throw new HttpError(404, "Konto nicht gefunden");
+      // Noch nie abgerufen → einfach keine Umsätze (kein Fehler)
       const s = d.banking.data.get(id);
-      if (!s || (s.holder_id && s.holder_id !== user.id)) throw new HttpError(404, "Konto nicht gefunden");
       const from = isoDay(new Date(Date.now() - days * 86_400_000));
-      json(res, 200, { transactions: s.transactions.filter((t) => t.date >= from).reverse().slice(0, 500) });
+      json(res, 200, { transactions: (s?.transactions ?? []).filter((t) => t.date >= from).reverse().slice(0, 500) });
       return true;
     }
     if (route === "bank/refresh" && method === "POST") {

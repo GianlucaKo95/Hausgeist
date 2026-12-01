@@ -58,8 +58,9 @@ export class BankSync {
 
   /** Alle Konten im Hintergrund abrufen (ohne auf Freigaben zu warten) und Hinweise ableiten. */
   async syncAll(): Promise<BankHint[]> {
-    if (!this.enabled) return [];
+    if (!this.enabled) { log.info("Umsatzabruf aus (Einstellung oder FinTS-Produkt-ID fehlt)"); return []; }
     const accounts = await this.accounts();
+    log.info(`Umsätze abrufen: ${accounts.length} Konten`);
     this.data.prune(accounts.map((a) => a.id));
     const users = (await listUsers()).filter((u) => u.role !== "child");
     const hints: BankHint[] = [];
@@ -79,7 +80,10 @@ export class BankSync {
             user_ids: recipients, kind: "bank-freigabe", key: `freigabe|${acc.bank}|${isoDay(new Date())}`,
             text: `${bankInfo(this.config, acc.bank).name} möchte für die Umsätze eine Freigabe in der Banking-App (das verlangt die Bank etwa alle 90 Tage). Sag „Umsätze abrufen“ oder tippe in der App bei ${acc.label} auf „Aktualisieren“ – dann bestätigst du es einmal.`,
           });
-        } else if (!(e instanceof NeedsApprovalError)) {
+        } else if (e instanceof NeedsApprovalError) {
+          log.info(`${acc.label}: Bank möchte eine Freigabe – im Hintergrund übersprungen`);
+        }
+        if (!(e instanceof NeedsApprovalError)) {
           log.warn(`${acc.label}: Umsätze nicht abrufbar – ${e instanceof Error ? e.message : e}`);
         }
       }
