@@ -1,29 +1,64 @@
 import SwiftUI
 
+/// Zustand des Online-Bankings. Gehört der Seite (nicht dem Abschnitt), damit das Bearbeiten-Fenster
+/// nicht wieder zugeht, wenn die Liste beim ersten Laden neu aufgebaut wird.
+@MainActor @Observable final class BankingModel {
+    var settings: AdminSettings?
+    var productId = ""
+    var live = false
+    var editing: BankLogin?
+    var adding = false
+    var error: String?
+
+    func load(_ auth: AuthService) async {
+        do {
+            let s = try await APIClient(auth: auth).adminSettings()
+            settings = s
+            productId = s.fints_product_id ?? ""
+            live = s.payment_mode == "fints"
+            error = nil
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func isNew(_ b: BankLogin) -> Bool { !(settings?.banks ?? []).contains { $0.bank == b.bank } }
+}
+
+extension View {
+    /// Fenster des Online-Bankings – an der Seite anbringen, nicht im Listenabschnitt.
+    func bankingSheets(_ model: BankingModel, auth: AuthService) -> some View {
+        @Bindable var m = model
+        return self
+            .sheet(item: $m.editing) { b in
+                BankLoginForm(bank: b, productId: model.productId, isNew: model.isNew(b)) { await model.load(auth) }
+            }
+            .sheet(isPresented: $m.adding) {
+                BankSearchView { picked in
+                    model.adding = false
+                    model.editing = BankLogin(bank: "blz_\(picked.blz)", name: picked.name, default_url: picked.url, login: "", url: "", pin_set: false, blz: picked.blz)
+                }
+            }
+    }
+}
+
 /// Online-Banking (FinTS): Produkt-ID, Bankzugänge und Schalter für echte Überweisungen.
 struct OnlineBankingSection: View {
     @Environment(AuthService.self) private var auth
-    @State private var settings: AdminSettings?
-    @State private var productId = ""
-    @State private var live = false
+    @Bindable var model: BankingModel
     @State private var confirmLive = false
-    @State private var editing: BankLogin?
-    @State private var adding = false
-    @State private var error: String?
 
     var body: some View {
         Section {
-            ErrorBanner(text: error)
-            if let settings, let banks = settings.banks {
+            ErrorBanner(text: model.error)
+            if let settings = model.settings, let banks = settings.banks {
                 LabeledContent("Produkt-ID") {
-                    TextField("aus der FinTS-Registrierung", text: $productId)
+                    TextField("aus der FinTS-Registrierung", text: $model.productId)
                         .multilineTextAlignment(.trailing)
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
-                        .onSubmit { Task { await save(SettingsPatch(fints_product_id: productId)) } }
+                        .onSubmit { Task { await save(SettingsPatch(fints_product_id: model.productId)) } }
                 }
                 ForEach(banks) { b in
-                    Button { editing = b } label: {
+                    Button { model.editing = b } label: {
                         HStack {
                             Text(b.name).foregroundStyle(.primary)
                             Spacer()
@@ -34,13 +69,13 @@ struct OnlineBankingSection: View {
                     }
                     .buttonStyle(.plain)
                 }
-                Button("Bank hinzufügen", systemImage: "plus") { adding = true }
+                Button("Bank hinzufügen", systemImage: "plus") { model.adding = true }
                 Toggle("Echte Überweisungen", isOn: Binding(
-                    get: { live },
+                    get: { model.live },
                     set: { on in
                         if on { confirmLive = true } else { Task { await setLive(false) } }
                     }))
-            } else if settings != nil {
+            } else if model.settings != nil {
                 Text("Bitte das Add-on auf Version 0.9.0 aktualisieren.").foregroundStyle(.secondary)
             } else {
                 ProgressView()
@@ -50,16 +85,6 @@ struct OnlineBankingSection: View {
         } footer: {
             Text("Jede deutsche Bank mit Online-Banking (FinTS) lässt sich hinzufügen. Zugangsdaten und PIN bleiben auf dem Pi. Freigegeben wird jede Überweisung zusätzlich in der Banking-App der Bank – der Hausgeist sieht nie eine TAN. Solange „Echte Überweisungen“ aus ist, läuft alles im Testmodus.")
         }
-        .task { await load() }
-        .sheet(item: $editing) { b in
-            BankLoginForm(bank: b, productId: productId, isNew: !(settings?.banks ?? []).contains { $0.bank == b.bank }) { await load() }
-        }
-        .sheet(isPresented: $adding) {
-            BankSearchView { picked in
-                adding = false
-                editing = BankLogin(bank: "blz_\(picked.blz)", name: picked.name, default_url: picked.url, login: "", url: "", pin_set: false, blz: picked.blz)
-            }
-        }
         .alert("Echte Überweisungen einschalten?", isPresented: $confirmLive) {
             Button("Einschalten", role: .destructive) { Task { await setLive(true) } }
             Button("Abbrechen", role: .cancel) {}
@@ -68,31 +93,21 @@ struct OnlineBankingSection: View {
         }
     }
 
-    private func load() async {
-        do {
-            let s = try await APIClient(auth: auth).adminSettings()
-            settings = s
-            productId = s.fints_product_id ?? ""
-            live = s.payment_mode == "fints"
-            error = nil
-        } catch { self.error = error.localizedDescription }
-    }
-
     private func save(_ patch: SettingsPatch) async {
         do {
             try await APIClient(auth: auth).saveSettings(patch)
-            error = nil
-        } catch { self.error = error.localizedDescription }
+            model.error = nil
+        } catch { model.error = error.localizedDescription }
     }
 
     private func setLive(_ on: Bool) async {
         do {
-            try await APIClient(auth: auth).saveSettings(SettingsPatch(payment_mode: on ? "fints" : "dryrun", fints_product_id: productId))
-            live = on
-            error = nil
+            try await APIClient(auth: auth).saveSettings(SettingsPatch(payment_mode: on ? "fints" : "dryrun", fints_product_id: model.productId))
+            model.live = on
+            model.error = nil
         } catch {
-            live = false
-            self.error = error.localizedDescription
+            model.live = false
+            model.error = error.localizedDescription
         }
     }
 }

@@ -27,6 +27,7 @@ struct AccountsView: View {
     @State private var editing: BankAccount?
     @State private var creating = false
     @State private var addingPayee = false
+    @State private var banking = BankingModel()
 
     var body: some View {
         List {
@@ -51,7 +52,7 @@ struct AccountsView: View {
                 Text("Aus diesen Konten schlägt der Hausgeist das passende Zahlerkonto vor.")
             }
 
-            OnlineBankingSection()
+            OnlineBankingSection(model: banking)
 
             Section {
                 ForEach(payees) { p in
@@ -72,8 +73,9 @@ struct AccountsView: View {
             }
         }
         .navigationTitle("Konten & Empfänger")
-        .task { await load() }
-        .refreshable { await load() }
+        .task { async let a: Void = load(); async let b: Void = banking.load(auth); _ = await (a, b) }
+        .refreshable { await load(); await banking.load(auth) }
+        .bankingSheets(banking, auth: auth)
         .sheet(item: $editing) { a in AccountForm(account: a, people: people) { await load() } }
         .sheet(isPresented: $creating) { AccountForm(account: nil, people: people) { await load() } }
         .sheet(isPresented: $addingPayee) { PayeeForm(accounts: accounts) { await load() } }
