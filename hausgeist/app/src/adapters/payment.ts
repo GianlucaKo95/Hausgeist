@@ -1,3 +1,5 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createRequire } from "node:module";
 import type * as Fints from "fints-lib";
 import type { BankKey, Config } from "../core/config.js";
@@ -50,6 +52,31 @@ export function blzFromIban(iban: string): string {
   return clean.slice(4, 12);
 }
 
+/**
+ * Statusabfrage der App-Freigabe korrigieren: Die Bibliothek schickte die Abfragen mit derselben
+ * Nachrichtennummer wie die Nachricht, die die Freigabe ausgelöst hat (und danach immer wieder mit derselben).
+ * Die Bank lehnt doppelte Nachrichtennummern ab – die Freigabe in der App kam dann nie an.
+ */
+(function patchDecoupledStatus() {
+  type Mgr = { dialog: DialogInternals & { connection: { send(r: unknown): Promise<{ dialogId: string }> }; tanMethods: unknown[] };
+    status: { transactionReference: string }; _counted?: boolean };
+  const proto = (fints as unknown as { DecoupledTanManager: { prototype: Record<string, unknown> } }).DecoupledTanManager.prototype;
+  proto.checkStatus = async function (this: Mgr) {
+    const d = this.dialog;
+    // Die auslösende Nachricht wurde gesendet, aber wegen der TAN-Anforderung nicht mitgezählt
+    if (!this._counted) { d.msgNo++; this._counted = true; }
+    const request = new fints.Request({
+      blz: d.blz, name: d.name, pin: d.pin, systemId: d.systemId, dialogId: d.dialogId, msgNo: d.msgNo,
+      segments: [new fints.HKTAN({ segNo: 3, version: d.hktanVersion >= 7 ? 7 : 6, process: "S", aref: this.status.transactionReference })],
+      tanMethods: d.tanMethods,
+    } as unknown as ConstructorParameters<typeof fints.Request>[0]);
+    const response = await d.connection.send(request);
+    d.msgNo++;
+    if (response.dialogId) d.dialogId = response.dialogId;
+    return response;
+  };
+})();
+
 /** Innere Felder des Dialogs der FinTS-Bibliothek, die wir für den eigenen Dialogaufbau brauchen. */
 type DialogInternals = {
   blz: string; name: string; pin: string; productId: string; systemId: string; dialogId: string; msgNo: number;
@@ -97,7 +124,12 @@ export interface BankTestResult {
 function explain(e: unknown): string {
   if (e instanceof fints.PinError) return "Anmeldename oder PIN falsch.";
   if (e instanceof fints.AuthenticationError) return "Die Bank hat die Anmeldung abgelehnt (Produkt-ID oder Zugang prüfen).";
-  if (e instanceof fints.DecoupledTanError) return "Die Freigabe in der Banking-App kam nicht rechtzeitig oder wurde abgelehnt.";
+  if (e instanceof fints.DecoupledTanError) {
+    const detail = e.message.replace(/^Server error:\s*/, "");
+    if (/timed out|Maximum status requests/i.test(detail)) return "Die Freigabe in der Banking-App kam nicht rechtzeitig (10 Minuten).";
+    if (/cancel/i.test(detail)) return "Die Freigabe wurde abgebrochen.";
+    return `Die Bank hat die Freigabe-Abfrage nicht angenommen: ${detail}`;
+  }
   const msg = e instanceof Error ? e.message : String(e);
   if (/9078|produkt.{0,20}(nicht|unbekannt|ungültig)|product.{0,20}(not|unknown|invalid)/i.test(msg)) return `Die Bank lehnt die Produkt-ID ab: ${msg}`;
   if (/9391/.test(msg)) return `Die Bank kennt die Kundensystem-ID des Hausgeists nicht (9391). Bitte nach dem Update erneut testen. Originalmeldung: ${msg}`;
@@ -129,6 +161,10 @@ export class FinTSProvider implements PaymentProvider {
     if (!url) throw new Error(`Für ${info.name} ist keine FinTS-Adresse bekannt – bitte im Bankzugang eintragen.`);
 
     const state = { tanMethods: [] as string[] };
+    // Kundensystem-ID merken: Nach der ersten Freigabe kennt die Bank den Hausgeist unter dieser ID
+    // und verlangt (meist 90 Tage lang) keine neue Freigabe – bei jeder neuen ID dagegen schon.
+    const systemKey = `${blz}|${(login as { login?: string }).login ?? ""}`;
+    const systemIds = this.systemIds;
     // Nach jedem Dialogaufbau die App-Freigabe nach vorn sortieren.
     class Client extends fints.PinTanClient {
       override createDialog(cfg?: Fints.DialogConfig) {
@@ -137,6 +173,8 @@ export class FinTSProvider implements PaymentProvider {
         const origSync = dd.sync.bind(d);
         dd.sync = async () => {
           const r = await origSync();
+          const known = systemIds.get(systemKey);
+          if (known) dd.systemId = known;
           fixDecoupledTiming(d.tanMethods as TanMethodLike[]);
           preferDecoupled(d.tanMethods as TanMethodLike[]);
           state.tanMethods = d.tanMethods.map((m: TanMethodLike) => m.name ?? m.securityFunction ?? "?");
@@ -176,7 +214,19 @@ export class FinTSProvider implements PaymentProvider {
       // bis zu ~5 Minuten auf die Freigabe in der Banking-App warten
       decoupledTanConfig: { maxStatusRequests: 100, waitBeforeFirstStatusRequest: 5000, waitBetweenStatusRequests: 3000, totalTimeout: 10 * 60_000 },
     });
+    (client as unknown as { hgSystemKey: string }).hgSystemKey = systemKey;
     return { client, state };
+  }
+
+  /** Gemerkte Kundensystem-IDs je Bank und Zugang (auf dem Pi). */
+  private get systemIds() {
+    const file = join(this.config.dataDir ?? "/data", "fints-systems.json");
+    const load = (): Record<string, string> => { try { return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}; } catch { return {}; } };
+    return {
+      get: (k: string) => load()[k],
+      set: (k: string, id: string) => { const all = load(); all[k] = id; writeFileSync(file, JSON.stringify(all), { mode: 0o600 }); },
+      forget: (k: string) => { const all = load(); delete all[k]; writeFileSync(file, JSON.stringify(all), { mode: 0o600 }); },
+    };
   }
 
   /** Führt op aus; verlangt die Bank eine App-Freigabe, wird darauf gewartet. */
@@ -185,16 +235,23 @@ export class FinTSProvider implements PaymentProvider {
     op: () => Promise<T>,
     hooks?: TransferHooks,
   ): Promise<{ value: T } | { confirmed: true }> {
+    const key = (client as unknown as { hgSystemKey?: string }).hgSystemKey;
     try {
       return { value: await op() };
     } catch (e) {
-      if (!(e instanceof fints.TanRequiredError)) throw e;
+      if (!(e instanceof fints.TanRequiredError)) {
+        // Bank kennt die gemerkte ID nicht mehr → beim nächsten Versuch neu anmelden
+        if (key && /9391/.test(e instanceof Error ? e.message : String(e))) this.systemIds.forget(key);
+        throw e;
+      }
       if (!e.isDecoupledTan()) {
         await e.dialog?.end().catch(() => undefined);
         throw new Error(NO_DECOUPLED);
       }
       await hooks?.onBankApproval?.(e.challengeText || "Bitte in der Banking-App freigeben.");
       await client.handleDecoupledTanChallenge(e);
+      const approvedId = (e.dialog as unknown as { systemId?: string } | undefined)?.systemId;
+      if (key && approvedId && approvedId !== "0") this.systemIds.set(key, approvedId);
       await e.dialog?.end().catch(() => undefined);
       return { confirmed: true };
     }
