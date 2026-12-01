@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -31,6 +32,9 @@ export interface AdminDeps {
   json: Json;
   readBody: ReadBody;
 }
+
+interface BankJob { user_id: string; status: "running" | "done" | "error"; approval: boolean; at: number; result?: unknown; error?: string }
+const bankJobs = new Map<string, BankJob>();
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -501,6 +505,7 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       requireAdmin(user);
       const bank = bankTest[1] as BankKey;
       const body = BankLoginBody.extend({ blz: z.string().regex(/^\d{8}$/).optional(), fints_product_id: z.string().optional() })
+        .extend({ async: z.boolean().optional() })
         .partial().parse(await d.readBody(req));
       const saved = config.bank_logins[bank];
       const login = body.login || saved?.login;
@@ -513,27 +518,51 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       }
       blz ??= bankInfo(config, bank).blz ?? undefined;
       if (!blz) throw new HttpError(400, "Bankleitzahl unbekannt – bitte ein Konto dieser Bank anlegen.");
-      const productBefore = config.fints_product_id;
-      if (body.fints_product_id) config.fints_product_id = body.fints_product_id;
-      try {
-        const me = (await listUsers()).find((u) => u.id === user.id);
-        const result = await d.fints.test(bank, blz, { login, pin, url: body.url || saved?.url }, {
-          onBankApproval: async (text) => {
-            if (me?.notify_service) await d.ha.notify(me.notify_service, "Banking-App öffnen", `${bankInfo(config, bank).name}: ${text}`);
-          },
-        });
-        json(res, 200, result);
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        // „fetch failed“ = Server gar nicht erreichbar (falsche oder veraltete Adresse)
-        if (/fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|certificate/i.test(msg)) {
-          const url = body.url || saved?.url || bankInfo(config, bank).url;
-          throw new HttpError(400, `Der FinTS-Server der Bank ist nicht erreichbar (${url}). Die Adresse ist vermutlich veraltet – die richtige steht meist auf der Webseite der Bank unter „FinTS/HBCI“; unter „Erweitert“ eintragen.`);
+      const runTest = async (onApproval?: () => void) => {
+        const productBefore = config.fints_product_id;
+        if (body.fints_product_id) config.fints_product_id = body.fints_product_id;
+        try {
+          const me = (await listUsers()).find((u) => u.id === user.id);
+          return await d.fints.test(bank, blz!, { login, pin, url: body.url || saved?.url }, {
+            onBankApproval: async (text) => {
+              onApproval?.();
+              if (me?.notify_service) await d.ha.notify(me.notify_service, "Banking-App öffnen", `${bankInfo(config, bank).name}: ${text}`);
+            },
+          });
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          // „fetch failed“ = Server gar nicht erreichbar (falsche oder veraltete Adresse)
+          if (/fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|certificate/i.test(msg)) {
+            const url = body.url || saved?.url || bankInfo(config, bank).url;
+            throw new HttpError(400, `Der FinTS-Server der Bank ist nicht erreichbar (${url}). Die Adresse ist vermutlich veraltet – die richtige steht meist auf der Webseite der Bank unter „FinTS/HBCI“; unter „Erweitert“ eintragen.`);
+          }
+          throw new HttpError(400, msg);
+        } finally {
+          config.fints_product_id = productBefore;
         }
-        throw new HttpError(400, msg);
-      } finally {
-        config.fints_product_id = productBefore;
+      };
+      if (body.async) {
+        // Läuft im Hintergrund – die App fragt alle paar Sekunden nach. So reißt keine Verbindung ab,
+        // während man in der Banking-App freigibt (Proxies/Mobilfunk trennen lange stille Anfragen).
+        const id = randomUUID();
+        const job: BankJob = { user_id: user.id, status: "running", approval: false, at: Date.now() };
+        bankJobs.set(id, job);
+        for (const [k, j] of bankJobs) if (Date.now() - j.at > 30 * 60_000) bankJobs.delete(k);
+        runTest(() => { job.approval = true; })
+          .then((r) => { job.status = "done"; job.result = r; })
+          .catch((e) => { job.status = "error"; job.error = e instanceof Error ? e.message : String(e); });
+        json(res, 200, { job: id });
+        return true;
       }
+      json(res, 200, await runTest());
+      return true;
+    }
+    const bankJob = route.match(/^banks\/test-jobs\/([0-9a-f-]{36})$/);
+    if (bankJob && method === "GET") {
+      requireAdmin(user);
+      const job = bankJobs.get(bankJob[1]);
+      if (!job || job.user_id !== user.id) throw new HttpError(404, "Test nicht gefunden – bitte neu starten");
+      json(res, 200, { status: job.status, approval: job.approval, result: job.result ?? null, error: job.error ?? null });
       return true;
     }
 

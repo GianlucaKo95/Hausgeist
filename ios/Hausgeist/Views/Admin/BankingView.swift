@@ -111,6 +111,7 @@ struct BankLoginForm: View {
     @State private var busy = false
     @State private var testing = false
     @State private var result: BankTestResult?
+    @State private var approvalHint: String?
     @State private var error: String?
 
     private var hint: String {
@@ -146,7 +147,9 @@ struct BankLoginForm: View {
                     }
                     .disabled(testing || login.isEmpty || (pin.isEmpty && !bank.pin_set))
                     if testing {
-                        Text("Falls die Bank fragt: Freigabe in der Banking-App bestätigen").font(.caption).foregroundStyle(.secondary)
+                        Text(approvalHint ?? "Falls die Bank fragt: Freigabe in der Banking-App bestätigen")
+                            .font(.caption)
+                            .foregroundStyle(approvalHint == nil ? Color.secondary : Color.accentColor)
                     }
                     if let result {
                         ForEach(result.accounts, id: \.self) { a in
@@ -192,9 +195,14 @@ struct BankLoginForm: View {
     private func test() async {
         testing = true; defer { testing = false }
         do {
-            result = try await APIClient(auth: auth).testBank(bank: bank.bank, payload)
+            approvalHint = nil
+            result = try await APIClient(auth: auth).testBank(bank: bank.bank, payload) {
+                approvalHint = "Bitte jetzt in der Banking-App freigeben – ich warte bis zu 10 Minuten"
+            }
+            approvalHint = nil
             error = nil
         } catch {
+            approvalHint = nil
             result = nil
             self.error = error.localizedDescription
         }

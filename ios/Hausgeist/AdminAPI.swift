@@ -105,6 +105,7 @@ struct BankLoginSave: Encodable {
     var fints_product_id: String?
     var name: String? = nil
     var blz: String? = nil
+    var async: Bool? = nil
 }
 
 /// Eintrag aus dem Institutsverzeichnis (jede deutsche Bank mit FinTS).
@@ -315,11 +316,34 @@ extension APIClient {
         let _: OK = try await request("api/admin/banks/\(bank)", method: "DELETE")
     }
 
-    func testBank(bank: String, _ b: BankLoginSave) async throws -> BankTestResult {
+    func testBank(bank: String, _ b: BankLoginSave, onApproval: (@MainActor () -> Void)? = nil) async throws -> BankTestResult {
         if AppConfig.isDemo {
             return BankTestResult(accounts: [.init(iban: "DE02120300000000202051", name: "Girokonto")], tanMethods: ["DKB-App", "chipTAN"])
         }
-        return try await request("api/admin/banks/\(bank)/test", method: "POST", body: b)
+        // Test läuft auf dem Hausgeist im Hintergrund; die App fragt nach. So reißt nichts ab,
+        // während man in der Banking-App freigibt.
+        struct Started: Decodable { let job: String }
+        struct JobState: Decodable { let status: String; let approval: Bool; let result: BankTestResult?; let error: String? }
+        var body = b
+        body.async = true
+        let started: Started = try await request("api/admin/banks/\(bank)/test", method: "POST", body: body)
+        var announced = false
+        for _ in 0..<400 {
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            let state: JobState
+            do { state = try await request("api/admin/banks/test-jobs/\(started.job)") }
+            catch APIError.offline { continue }
+            if state.approval && !announced { announced = true; await onApproval?() }
+            switch state.status {
+            case "done":
+                if let r = state.result { return r }
+                throw APIError.http(500, "Leere Antwort")
+            case "error":
+                throw APIError.http(400, state.error ?? "Test fehlgeschlagen")
+            default: continue
+            }
+        }
+        throw APIError.http(408, "Der Test dauert ungewöhnlich lange – bitte später erneut versuchen")
     }
 
     struct EnergyDetection: Decodable { let pick: EnergySensors; let fromDashboard: Bool }
