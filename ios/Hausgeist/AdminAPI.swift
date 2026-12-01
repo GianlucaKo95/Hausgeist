@@ -240,8 +240,6 @@ struct Mailbox: Codable, Identifiable, Hashable {
     var owner_id: String?
     var visibility: String
     var scope: String
-    /// Ordner, die der Hausgeist liest (nil = Auswahl unverändert lassen)
-    var watch_folders: [String]? = nil
 }
 
 /// Ordner eines Postfachs und ob der Hausgeist ihn liest
@@ -268,6 +266,8 @@ struct MailboxSave: Encodable {
     var owner_id: String?
     var visibility: String
     var scope: String
+    /// Ordner, die der Hausgeist liest (nil = Auswahl unverändert lassen)
+    var watch_folders: [String]? = nil
 }
 
 struct MailboxTestResult: Decodable {
