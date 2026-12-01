@@ -40,7 +40,7 @@ struct ConversationsView: View {
         var order: [String] = []
         var groups: [String: [APIClient.ConversationInfo]] = [:]
         for c in items {
-            let k = c.category ?? "Allgemein"
+            let k = c.category ?? "Harvey (Koordinator)"
             if groups[k] == nil { order.append(k) }
             groups[k, default: []].append(c)
         }
@@ -66,20 +66,20 @@ struct ConversationsView: View {
     }
 
     static func icon(_ category: String) -> String {
-        switch category {
-        case "Finanzen": return "eurosign.circle"
-        case "Dokumente": return "doc.text"
-        case "Einkauf": return "cart"
-        case "Mail": return "envelope"
-        case "Haus": return "house"
-        case "Fernseher": return "tv"
-        case "Familie & Kalender": return "calendar"
-        case "Business": return "briefcase"
-        case "IT & Computer": return "desktopcomputer"
-        case "Recherche": return "magnifyingglass"
-        case "Trading": return "chart.line.uptrend.xyaxis"
-        default: return "bubble.left.and.bubble.right"
-        }
+        // Neue Bezeichnungen „Name (Aufgabe)“ und frühere Bereichsnamen
+        let c = category.lowercased()
+        func has(_ keys: String...) -> Bool { keys.contains { c.contains($0) } }
+        if has("finanzen", "trading") { return "eurosign.circle" }
+        if has("dokumente") { return "doc.text" }
+        if has("einkauf") { return "cart" }
+        if has("post", "mail") { return "envelope" }
+        if has("haushalt", "haus") { return "house" }
+        if has("fernseh") { return "tv" }
+        if has("familie") { return "calendar" }
+        if has("projekte", "business") { return "briefcase" }
+        if has("(it)", "it & computer") { return "desktopcomputer" }
+        if has("recherche") { return "magnifyingglass" }
+        return "bubble.left.and.bubble.right"
     }
 
     private func subtitle(_ c: APIClient.ConversationInfo) -> String {

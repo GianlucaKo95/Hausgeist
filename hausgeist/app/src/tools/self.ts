@@ -1,3 +1,4 @@
+import { AGENT_PERSONAS, agentLabel } from "../core/agent-names.js";
 import { isoDay } from "../core/time.js";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
@@ -10,9 +11,8 @@ import { Travel, whereIs } from "../core/location.js";
 
 export const AGENT_KEYS = ["koordinator", "alle", "finance", "document", "shopping", "communication", "household", "tv", "family", "business", "it", "research"] as const;
 const AGENT_NAMES: Record<string, string> = {
-  koordinator: "Koordinator", alle: "alle Agenten", finance: "Finanzen", document: "Dokumente", shopping: "Einkaufen",
-  communication: "Post", household: "Haushalt/Smart Home", tv: "Fernsehen", family: "Familie/Kalender", business: "Projekte/KoeVen",
-  it: "IT/Netzwerk", research: "Recherche/Reisen",
+  ...Object.fromEntries(Object.keys(AGENT_PERSONAS).map((k) => [k, agentLabel(k)])),
+  alle: "alle Agenten",
 };
 
 /**

@@ -1,3 +1,4 @@
+import { AGENT_PERSONAS, agentLabel, displayCategory } from "./agent-names.js";
 import Anthropic from "@anthropic-ai/sdk";
 import type { Config } from "./config.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -88,7 +89,7 @@ export class Conversations {
         const r = await client.messages.create({
           model: config.light_model, max_tokens: 60,
           system: `Gib einem Chat einen kurzen deutschen Themen-Titel (2–5 Wörter, wie eine Überschrift, kein Satz) und ordne ihn einem Bereich zu.
-Bereiche: ${[...new Set(Object.values(CATEGORY)), "Trading", "Allgemein"].join(", ")}.
+Bereiche (genau so schreiben): ${[...Object.values(CATEGORY), agentLabel("koordinator")].join(", ")}.
 Antworte nur mit JSON: {"titel":"…","bereich":"…"}. Beispiele für Titel: „Elternabend Termin“, „Stromrechnung Oktober“, „Laptop: Chrome installieren“.`,
           messages: [{ role: "user", content: text.slice(-4000) }],
         });
@@ -96,7 +97,7 @@ Antworte nur mit JSON: {"titel":"…","bereich":"…"}. Beispiele für Titel: �
         const j = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1)) as { titel?: string; bereich?: string };
         const t = String(j.titel ?? "").trim().replace(/^["„“']+|["„“'.]+$/g, "").slice(0, 60);
         if (t) { patch.title = t; patch.titled = true; conv.title = t; }
-        if (!row?.category && !patch.category && j.bereich) patch.category = String(j.bereich).slice(0, 40);
+        if (!row?.category && !patch.category && j.bereich) patch.category = displayCategory(String(j.bereich).slice(0, 40));
       } catch { /* Titel ist Komfort */ }
     }
     if (Object.keys(patch).length) await db().from("conversations").update(patch).eq("id", conv.id);
@@ -119,7 +120,7 @@ Antworte nur mit JSON: {"titel":"…","bereich":"…"}. Beispiele für Titel: �
     if (error) throw error;
     const current = this.current()[userId];
     return (data ?? [])
-      .map((c) => ({ id: c.id, title: c.title, category: c.category ?? "Allgemein", updated_at: c.updated_at, messages: (c.conversation_messages as unknown as { count: number }[])?.[0]?.count ?? 0, current: c.id === current }))
+      .map((c) => ({ id: c.id, title: c.title, category: displayCategory(c.category), updated_at: c.updated_at, messages: (c.conversation_messages as unknown as { count: number }[])?.[0]?.count ?? 0, current: c.id === current }))
       .filter((c) => c.messages > 0);
   }
 
@@ -146,13 +147,11 @@ Antworte nur mit JSON: {"titel":"…","bereich":"…"}. Beispiele für Titel: �
 }
 
 /** Bereich eines Gesprächs nach Fach-Agent (häufigster gewinnt). */
-const CATEGORY: Record<string, string> = {
-  finance: "Finanzen", document: "Dokumente", shopping: "Einkauf", communication: "Mail",
-  household: "Haus", tv: "Fernseher", family: "Familie & Kalender", business: "Business",
-  it: "IT & Computer", research: "Recherche",
-};
+const CATEGORY: Record<string, string> = Object.fromEntries(
+  Object.keys(AGENT_PERSONAS).filter((k) => k !== "koordinator").map((k) => [k, agentLabel(k)]),
+);
 export function categoryOf(agents: string[]): string {
   const counts = new Map<string, number>();
   for (const a of agents) if (CATEGORY[a]) counts.set(CATEGORY[a], (counts.get(CATEGORY[a]) ?? 0) + 1);
-  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "Allgemein";
+  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? agentLabel("koordinator");
 }

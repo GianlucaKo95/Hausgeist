@@ -110,7 +110,7 @@ struct HomeView: View {
                         ForEach(recent) { c in
                             Button { onConversation(c.id) } label: {
                                 HStack(spacing: 12) {
-                                    Image(systemName: ConversationsView.icon(c.category ?? "Allgemein"))
+                                    Image(systemName: ConversationsView.icon(c.category ?? "Harvey (Koordinator)"))
                                         .foregroundStyle(.secondary)
                                         .frame(width: 24)
                                     Text(c.title)
