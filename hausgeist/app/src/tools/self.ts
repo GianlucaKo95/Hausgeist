@@ -139,5 +139,60 @@ export function selfTools(ctx: ToolContext) {
 
     tool("remove_agent_adjustment", "Eine Anpassung zurücknehmen (id aus list_agent_adjustments).", { id: z.string().uuid() }, safe(async (a) =>
       ok(tuning.remove(a.id, ctx.user.id, isAdmin) ? "Zurückgenommen" : "Nicht gefunden oder nicht berechtigt"))),
+
+    tool("follow_up_later",
+      "Offenen Punkt zum späteren Nachhaken vormerken – ohne festen Auftrag: Die Person will etwas später entscheiden oder Bescheid geben, " +
+      "man wartet auf eine Antwort/Lieferung/einen Rückruf. In der nächsten Mitdenk-Runde ab dem Zeitpunkt prüfst du den Stand und greifst es auf, wenn es noch aktuell ist. " +
+      "Für feste Aufgaben zu einer Uhrzeit → schedule_wakeup.",
+      {
+        about: z.string().min(5).max(400).describe("Worum es geht und was der Stand ist – vollständig, du erinnerst dich sonst an nichts"),
+        when: z.string().describe("Ab wann nachhaken (ISO-Zeit mit Zeitzone)"),
+      },
+      safe(async (a) => {
+        if (!ctx.proactive) return ok("Nachhaken ist auf diesem Hausgeist nicht verfügbar – nimm schedule_wakeup.");
+        const due = parseBerlin(a.when);
+        if (Number.isNaN(due.getTime())) throw new Error("Zeitpunkt nicht lesbar");
+        const f = ctx.proactive.addFollowUp({ user_id: ctx.user.id, about: a.about, due: due.toISOString() });
+        return ok(f ? `Vorgemerkt – ich hake ab ${berlinText(due)} Uhr nach` : "War schon vorgemerkt");
+      })),
+
+    tool("proactive_hints",
+      "Steuert, wann du dich von selbst meldest. Nutzen, wenn die Person auf einen Hinweis reagiert, den du von dir aus geschickt hast " +
+      "(„danke, gut zu wissen“ → hilfreich; „brauch ich nicht“ → nicht_noetig; „sowas nie wieder“ → abbestellen), oder sagt „heute/diese Woche nicht mehr melden“ (pausieren). " +
+      "art: die Art des Hinweises (z. B. regen, frost, auto-akku, geburtstag, termin, mail, frist, nachhaken) – leer = der letzte Hinweis.",
+      {
+        aktion: z.enum(["hilfreich", "nicht_noetig", "abbestellen", "wieder_erlauben", "pausieren", "status"]),
+        art: z.string().max(30).optional(),
+        bis: z.string().optional().describe("Nur bei pausieren: bis wann (ISO-Zeit); ohne = bis morgen früh"),
+        notiz: z.string().max(300).optional().describe("Was genau gestört oder geholfen hat"),
+      },
+      safe(async (a) => {
+        const hub = ctx.proactive;
+        if (!hub) return ok("Proaktive Hinweise sind auf diesem Hausgeist nicht verfügbar.");
+        const uid = ctx.user.id;
+        switch (a.aktion) {
+          case "hilfreich":
+          case "nicht_noetig": {
+            const h = hub.feedback(uid, "last", a.aktion === "hilfreich", a.notiz);
+            if (!h) return ok("Kein proaktiver Hinweis gefunden");
+            return ok(a.aktion === "hilfreich" ? `Gemerkt: Hinweise wie „${h.kind}“ sind hilfreich` : `Gemerkt: „${h.kind}“-Hinweise nur noch, wenn es wirklich wichtig ist`);
+          }
+          case "abbestellen":
+          case "wieder_erlauben": {
+            const kind = a.art?.toLowerCase().trim() || hub.today(uid).at(-1)?.kind;
+            if (!kind) return ok("Welche Art von Hinweisen?");
+            hub.block(uid, kind, a.aktion === "abbestellen");
+            return ok(a.aktion === "abbestellen" ? `„${kind}“-Hinweise abbestellt` : `„${kind}“-Hinweise wieder erlaubt`);
+          }
+          case "pausieren": {
+            let until = a.bis ? parseBerlin(a.bis) : null;
+            if (!until || Number.isNaN(until.getTime())) until = parseBerlin(`${new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)}T07:00`);
+            hub.mute(uid, a.art?.toLowerCase().trim() || "*", until);
+            return ok(`Pausiert bis ${berlinText(until)} Uhr`);
+          }
+          default:
+            return ok({ heute_gemeldet: hub.today(uid).map((h) => ({ art: h.kind, text: h.text.slice(0, 120), rueckmeldung: h.feedback ?? null })), noch_moeglich_heute: hub.budgetLeft(uid), offenes_nachhaken: hub.openFollowUps(uid).map((f) => f.about), rueckmeldungen: hub.learning(uid) || "keine" });
+        }
+      })),
   ];
 }

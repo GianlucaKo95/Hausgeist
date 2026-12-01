@@ -1,3 +1,4 @@
+import type { ProactiveHub } from "../core/proactive.js";
 import type { AlpacaPaper } from "../adapters/alpaca.js";
 import type { IntradayEngine } from "../core/intraday.js";
 import type { Config, MailboxConfig } from "../core/config.js";
@@ -32,6 +33,8 @@ export interface ToolContext {
   finance: FinanceAgent;
   intake: IntakeAgent;
   shopping: ShoppingList;
+  /** Proaktive Hinweise: Rückmeldungen, Abbestellen, Nachhaken. */
+  proactive?: ProactiveHub;
   /** Die Person, für die der Master-Agent gerade arbeitet. */
   user: AppUser;
 }

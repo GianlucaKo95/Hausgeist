@@ -16,6 +16,14 @@ const Mailbox = z.object({
 
 const Calendar = z.object({ name: z.string(), owner: z.string() });
 const CalendarFeed = z.object({ name: z.string(), url: z.string(), owner: z.string().default("shared") });
+/** Von sich aus melden: Mitdenk-Runden, kombinierte Hinweise, Nachhaken – mit Tagesbudget und Nachtruhe. */
+export const Proactive = z.object({
+  enabled: z.boolean().default(true),
+  max_per_day: z.number().int().min(0).max(20).default(3),
+  quiet_start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).default("21:30"),
+  quiet_end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).default("07:00"),
+  times: z.array(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)).max(6).default(["11:30", "16:30", "19:15"]),
+});
 const PersonalIcloud = z.object({ user_id: z.string().uuid(), name: z.string().min(1).max(40), user: z.string(), app_password: z.string() });
 const HaCalendar = z.object({ name: z.string(), entity_id: z.string().regex(/^calendar\.[a-z0-9_]+$/), owner: z.string().default("shared") });
 
@@ -103,6 +111,7 @@ export const Options = z.object({
   departure_alerts: z.boolean().default(true),
   departure_buffer_min: z.number().int().min(0).max(60).default(10),
   travel_mode: z.enum(["car", "bike", "foot"]).default("car"),
+  proactive: Proactive.default(() => Proactive.parse({})),
   evening_check: z.string().regex(/^(([01]\d|2[0-3]):[0-5]\d)?$/, "evening_check im Format HH:MM").default("18:00"),
   ha_entities: z.array(z.string()).default([]),
   bring_lists: z.array(BringList).default([]),
@@ -169,6 +178,7 @@ export const AppSettings = z.object({
   departure_alerts: z.boolean(),
   departure_buffer_min: z.number().int().min(0).max(60),
   travel_mode: z.enum(["car", "bike", "foot"]),
+  proactive: Proactive,
   paperless_url: z.string(),
   paperless_token: z.string(),
 }).partial();

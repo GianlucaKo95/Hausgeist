@@ -1,3 +1,4 @@
+import type { ProactiveHub } from "./proactive.js";
 import type { CalendarHub } from "../adapters/calendar.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Config } from "./config.js";
@@ -102,7 +103,8 @@ async function userFromSupabaseToken(token: string): Promise<AppUser | null> {
  * - App: Authorization: Bearer <Supabase-Access-Token>
  * - Ingress: Home Assistant setzt X-Remote-User-Id.
  */
-export function startServer(config: Config, master: MasterAgent, finance: FinanceAgent, actions: ActionService, ha: HomeAssistant, settings: SettingsStore, fints: FinTSProvider, it: { fritz: FritzBox; pc: WindowsPc; positions: Positions; bring: BringClient; tv: TvHub; calendar?: CalendarHub }): void {
+export function startServer(config: Config, master: MasterAgent, finance: FinanceAgent, actions: ActionService, ha: HomeAssistant, settings: SettingsStore, fints: FinTSProvider, it: { fritz: FritzBox; pc: WindowsPc; positions: Positions; bring: BringClient; tv: TvHub; calendar?: CalendarHub; proactive?: ProactiveHub }): void {
+  const proactiveHub = it.proactive;
   const resolveUser = async (req: IncomingMessage): Promise<AppUser | null> => {
     const auth = req.headers.authorization ?? "";
     if (auth.startsWith("Bearer ")) return userFromSupabaseToken(auth.slice(7));
@@ -435,6 +437,11 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
       if (req.method === "POST" && path.endsWith("/api/push-action")) {
         const body = await readBody(req);
         const action = String(body.action ?? "");
+        const fb = action.match(/^HG_FB_(YES|NO):([0-9a-f-]{36})$/);
+        if (fb) {
+          const h = proactiveHub?.feedback(user.id, fb[2], fb[1] === "YES");
+          return json(res, h ? 200 : 404, { ok: Boolean(h), message: h ? (fb[1] === "YES" ? "Danke – solche Hinweise bekommst du weiter." : "Verstanden – solche Hinweise gibt es seltener.") : "Hinweis nicht gefunden" });
+        }
         const pm = action.match(/^(HG_APPROVE|HG_REJECT|HG_ACT_OK|HG_ACT_NO):([0-9a-f-]{36})$/);
         if (!pm) return json(res, 400, { error: "Unbekannte Aktion" });
         const approve = pm[1] === "HG_APPROVE" || pm[1] === "HG_ACT_OK";

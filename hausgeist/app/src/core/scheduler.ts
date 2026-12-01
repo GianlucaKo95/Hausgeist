@@ -30,6 +30,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { ACTION_APPROVE, ACTION_REJECT } from "../agents/finance.js";
 import { ACTION_OK, ACTION_NO } from "./actions.js";
 import { logger } from "./log.js";
+import { ProactiveRoutines } from "./proactive-routines.js";
 
 const log = logger("routinen");
 
@@ -107,6 +108,8 @@ export class Routines {
   private lastDepartureCheck = 0;
   private readonly travel: Travel;
   private readonly llm: Anthropic;
+  private readonly proactive?: ProactiveRoutines;
+  private lastHintCheck = 0;
 
   constructor(
     private readonly config: Config,
@@ -117,6 +120,7 @@ export class Routines {
     this.travel = new Travel(config.dataDir);
     this.loadDaily();
     this.llm = new Anthropic({ apiKey: config.anthropic_api_key });
+    if (base.proactive) this.proactive = new ProactiveRoutines(config, ha, base, base.proactive, this.llm, () => this.master);
   }
 
   start(): void {
@@ -193,6 +197,21 @@ export class Routines {
     if (now.weekday >= 1 && now.weekday <= 5 && this.alpaca?.enabled && Date.now() - this.lastIntradayReview >= 60_000) {
       this.lastIntradayReview = Date.now();
       this.run("intraday-fazit", () => this.intradayReview(now.date, now.time));
+    }
+    // Von sich aus melden: Mitdenk-Runden, kombinierte Hinweise, Nachhaken
+    if (this.proactive && this.config.proactive.enabled) {
+      const slot = [...this.config.proactive.times].sort().filter((t) => now.time >= t).pop();
+      if (slot && this.once(`mitdenken-${slot}`, now.date)) {
+        for (const t of this.config.proactive.times) if (t < slot) this.lastDaily[`mitdenken-${t}`] = now.date;
+        // Nach einem Ausfall nicht stundenlang verspätet nachholen
+        const [h, m] = slot.split(":").map(Number);
+        if (now.hour * 60 + Number(now.time.slice(3, 5)) - (h * 60 + m) <= 90) this.run("mitdenken", () => this.proactive!.thinkAlong(slot));
+      }
+      if (Date.now() - this.lastHintCheck >= 15 * 60_000) {
+        this.lastHintCheck = Date.now();
+        this.run("hinweise", () => this.proactive!.combinedHints());
+      }
+      if (now.time >= "15:00" && this.once("nachhaken", now.date)) this.run("nachhaken", () => this.proactive!.collectOpenLoops());
     }
     if (now.time >= "10:15" && this.once("fints", now.date)) this.run("fints", () => this.fintsActivation(now.date));
     if (now.hour !== this.lastHour) {

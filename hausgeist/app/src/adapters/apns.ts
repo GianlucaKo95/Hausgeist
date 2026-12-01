@@ -116,12 +116,14 @@ export class ApnsClient {
       devices = this.tokenCache.get(userId) ?? null;
     }
     if (!devices?.length) return false;
+    // Proaktiver Hinweis: Knöpfe „Hilfreich“ / „Nicht nötig“ statt Freigeben/Ablehnen
+    const feedback = actions[0]?.action.startsWith("HG_FB_") ?? false;
     const payload = {
       aps: {
         alert: { title, body: message },
         sound: "default",
-        "interruption-level": actions.length ? "time-sensitive" : "active",
-        ...(actions.length === 2 ? { category: "HG_DECISION" } : {}),
+        "interruption-level": actions.length && !feedback ? "time-sensitive" : "active",
+        ...(actions.length === 2 ? { category: feedback ? "HG_FEEDBACK" : "HG_DECISION" } : {}),
         ...(tag ? { "thread-id": tag } : {}),
       },
       hg_actions: actions.map((a) => a.action),

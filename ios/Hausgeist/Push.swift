@@ -20,8 +20,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         // Freigeben/Ablehnen direkt in der Mitteilung – nur mit entsperrtem iPhone.
         let approve = UNNotificationAction(identifier: "APPROVE", title: "Freigeben", options: [.authenticationRequired])
         let reject = UNNotificationAction(identifier: "REJECT", title: "Ablehnen", options: [.destructive, .authenticationRequired])
+        // Proaktive Hinweise: Rückmeldung direkt aus der Mitteilung, ohne die App zu öffnen
+        let helpful = UNNotificationAction(identifier: "FB_YES", title: "Hilfreich", options: [])
+        let notNeeded = UNNotificationAction(identifier: "FB_NO", title: "Nicht nötig", options: [])
         center.setNotificationCategories([
             UNNotificationCategory(identifier: "HG_DECISION", actions: [approve, reject], intentIdentifiers: [], options: []),
+            UNNotificationCategory(identifier: "HG_FEEDBACK", actions: [helpful, notNeeded], intentIdentifiers: [], options: []),
         ])
         // Standort-Ereignisse können die App im Hintergrund starten – dann gleich weiter überwachen.
         Task { @MainActor in LocationService.shared.start() }
@@ -58,7 +62,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let actions = response.notification.request.content.userInfo["hg_actions"] as? [String] ?? []
         let id = response.actionIdentifier
         Task { @MainActor in
-            if (id == "APPROVE" || id == "REJECT") && actions.count == 2 {
+            if (id == "FB_YES" || id == "FB_NO") && actions.count == 2 {
+                // Still zurückmelden – keine weitere Mitteilung
+                _ = try? await APIClient(auth: AuthService()).pushAction(id == "FB_YES" ? actions[0] : actions[1])
+            } else if (id == "APPROVE" || id == "REJECT") && actions.count == 2 {
                 let action = id == "APPROVE" ? actions[0] : actions[1]
                 let message: String
                 do {

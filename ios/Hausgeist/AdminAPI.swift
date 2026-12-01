@@ -75,6 +75,16 @@ struct AdminSettings: Codable {
     var mail_check_times: [String]?
     var pcs: [PcConfig]?
     var alpaca: AlpacaInfo?
+    var proactive: ProactiveSettings?
+}
+
+/// Von sich aus melden: Mitdenk-Runden, Hinweise, Nachhaken – mit Tagesbudget und Nachtruhe.
+struct ProactiveSettings: Codable, Hashable {
+    var enabled: Bool
+    var max_per_day: Int
+    var quiet_start: String
+    var quiet_end: String
+    var times: [String]
 }
 
 struct FritzInfo: Codable, Hashable { var host: String; var user: String; var password_set: Bool }
@@ -166,6 +176,7 @@ struct SettingsPatch: Encodable {
     var mail_check_times: [String]?
     var pcs: [PcConfig]?
     var alpaca: AlpacaSave?
+    var proactive: ProactiveSettings?
 }
 
 struct Mailbox: Codable, Identifiable, Hashable {
