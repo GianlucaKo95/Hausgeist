@@ -97,6 +97,78 @@ export class Wakeups {
   }
 }
 
+/** Auslöser für ereignisgesteuertes Wecken. */
+export type Trigger =
+  | { type: "ha_state"; entity_id: string; condition: "below" | "above" | "equals" | "not_equals" | "changes"; value?: string; for_minutes?: number }
+  | { type: "zone"; zone: string; event: "enter" | "leave" }
+  | { type: "mail"; from?: string; subject?: string; mailbox?: string };
+
+export interface EventWakeup {
+  id: string;
+  user_id: string;
+  trigger: Trigger;
+  instruction: string;
+  agent: string;
+  /** true = bei jedem Eintreten (mit Pause), false = einmal und dann weg */
+  every_time: boolean;
+  expires: string;
+  created: string;
+  /** Letzter beobachteter Zustand (für „ändert sich“ und Orts-Wechsel) */
+  last?: string | null;
+  /** Bedingung erfüllt seit (ms) – für „seit X Minuten“ */
+  since?: number | null;
+  /** Bedingung war zwischendurch nicht erfüllt → darf wieder auslösen */
+  armed?: boolean;
+  fired_at?: string | null;
+  fired_count: number;
+}
+
+export class EventWakeups {
+  private readonly store: JsonStore<EventWakeup>;
+  constructor(dataDir: string) {
+    this.store = new JsonStore(join(dataDir, "event-wakeups.json"));
+  }
+
+  /** Alle gültigen (abgelaufene werden dabei entfernt). */
+  list(userId?: string): EventWakeup[] {
+    const all = this.store.all();
+    const valid = all.filter((w) => Date.parse(w.expires) > Date.now());
+    if (valid.length !== all.length) this.store.save(valid);
+    return valid.filter((w) => !userId || w.user_id === userId);
+  }
+
+  add(w: Omit<EventWakeup, "id" | "created" | "fired_count" | "armed">): EventWakeup {
+    const all = this.list();
+    if (all.filter((x) => x.user_id === w.user_id).length >= 50) throw new Error("Zu viele Auslöser (max. 50) – erst alte löschen");
+    const item: EventWakeup = { ...w, id: randomUUID(), created: new Date().toISOString(), fired_count: 0, armed: true };
+    this.store.save([...this.store.all(), item]);
+    return item;
+  }
+
+  update(id: string, patch: Partial<EventWakeup>): void {
+    this.store.save(this.store.all().map((w) => (w.id === id ? { ...w, ...patch } : w)));
+  }
+
+  remove(id: string, userId?: string): boolean {
+    const all = this.store.all();
+    const rest = all.filter((w) => !(w.id === id && (!userId || w.user_id === userId)));
+    this.store.save(rest);
+    return rest.length !== all.length;
+  }
+}
+
+/** Beschreibung eines Auslösers in Worten. */
+export function describeTrigger(t: Trigger): string {
+  switch (t.type) {
+    case "ha_state": {
+      const cond = { below: `unter ${t.value}`, above: `über ${t.value}`, equals: `= ${t.value}`, not_equals: `≠ ${t.value}`, changes: "ändert sich" }[t.condition];
+      return `${t.entity_id} ${cond}${t.for_minutes ? ` (seit ${t.for_minutes} Min.)` : ""}`;
+    }
+    case "zone": return `${t.event === "enter" ? "ankommen in" : "verlassen von"} ${t.zone}`;
+    case "mail": return `neue Mail${t.from ? ` von „${t.from}“` : ""}${t.subject ? ` mit „${t.subject}“ im Betreff` : ""}${t.mailbox ? ` in ${t.mailbox}` : ""}`;
+  }
+}
+
 export class AgentTuning {
   private readonly store: JsonStore<Adjustment>;
   constructor(dataDir: string) {
@@ -134,11 +206,12 @@ export class AgentTuning {
   }
 }
 
-const cache = new Map<string, { wakeups: Wakeups; tuning: AgentTuning }>();
+type Stores = { wakeups: Wakeups; events: EventWakeups; tuning: AgentTuning };
+const cache = new Map<string, Stores>();
 
 /** Eine Instanz je Datenverzeichnis (Werkzeuge, Master und Routinen teilen sie). */
-export function tuningStores(dataDir: string): { wakeups: Wakeups; tuning: AgentTuning } {
+export function tuningStores(dataDir: string): Stores {
   let s = cache.get(dataDir);
-  if (!s) { s = { wakeups: new Wakeups(dataDir), tuning: new AgentTuning(dataDir) }; cache.set(dataDir, s); }
+  if (!s) { s = { wakeups: new Wakeups(dataDir), events: new EventWakeups(dataDir), tuning: new AgentTuning(dataDir) }; cache.set(dataDir, s); }
   return s;
 }

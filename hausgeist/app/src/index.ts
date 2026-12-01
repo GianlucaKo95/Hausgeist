@@ -1,3 +1,4 @@
+import { hgEvents } from "./core/events.js";
 import { listUsers } from "./core/db.js";
 import { createServer, type Server } from "node:http";
 import { DbWatch } from "./core/db-watch.js";
@@ -92,7 +93,10 @@ async function main() {
   const executor = new Executor(payments, ha, documents);
   const finance = new FinanceAgent(ha, executor);
   const intake = new IntakeAgent(config, ha, documents, finance, actions);
-  const communication = new CommunicationAgent(config, (mail) => intake.handleMail(mail));
+  const communication = new CommunicationAgent(config, (mail) => {
+    hgEvents.emit("mail", mail);
+    return intake.handleMail(mail);
+  });
 
   // Master-Agent mit acht Fachagenten (auf Anfrage) und Routinen (zeitgesteuert)
   const bring = new BringClient(config);

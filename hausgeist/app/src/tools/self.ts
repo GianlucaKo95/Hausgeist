@@ -1,7 +1,8 @@
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { ok, safe, type ToolContext } from "./context.js";
-import { tuningStores } from "../core/agent-tuning.js";
+import { tuningStores, describeTrigger, type Trigger } from "../core/agent-tuning.js";
+import { entityAllowed } from "../core/checks.js";
 import { parseBerlin, berlinText } from "../core/time.js";
 import { fetchWeather, homeCoords } from "../core/weather.js";
 import { Travel, whereIs } from "../core/location.js";
@@ -18,7 +19,7 @@ const AGENT_NAMES: Record<string, string> = {
  * und – wenn die Person es ausdrücklich sagt – das eigene Verhalten dauerhaft anpassen.
  */
 export function selfTools(ctx: ToolContext) {
-  const { wakeups, tuning } = tuningStores(ctx.config.dataDir ?? "/data");
+  const { wakeups, events, tuning } = tuningStores(ctx.config.dataDir ?? "/data");
   const isAdmin = ctx.user.role === "admin";
 
   return [
@@ -64,11 +65,56 @@ export function selfTools(ctx: ToolContext) {
         return ok(`Geweckt wird am ${berlinText(at)}${a.repeat !== "none" ? ` (${a.repeat})` : ""} – id ${w.id}`);
       })),
 
-    tool("list_wakeups", "Geplante Weckzeiten (eigene Folgeaufträge) der Person.", {}, safe(async () =>
-      ok(wakeups.list(ctx.user.id).map((w) => ({ id: w.id, wann: berlinText(new Date(w.at)), wiederholung: w.repeat, bereich: AGENT_NAMES[w.agent] ?? w.agent, auftrag: w.instruction }))))),
+    tool("wake_on_event",
+      "Dich selbst wecken, sobald etwas passiert – statt zu einer Uhrzeit: ein Gerät/Sensor in Home Assistant erfüllt eine Bedingung " +
+      "(z. B. Waschmaschine fertig, Akku Auto über 80 %, Außentemperatur unter 0, Tür offen seit 10 Min.), die Person kommt an/verlässt einen Ort, " +
+      "oder eine Mail von einem Absender/mit einem Betreff kommt an. Dann läuft der Auftrag mit allen Agenten; gibt es etwas zu sagen, beginnt ein Gespräch mit Push.",
+      {
+        art: z.enum(["geraet", "ort", "mail"]),
+        entity_id: z.string().optional().describe("art=geraet: Entity aus Home Assistant (muss freigegeben sein)"),
+        bedingung: z.enum(["below", "above", "equals", "not_equals", "changes"]).optional().describe("art=geraet"),
+        wert: z.string().optional().describe("art=geraet: Vergleichswert (nicht bei changes)"),
+        minuten: z.number().int().min(0).max(1440).optional().describe("art=geraet: Bedingung muss so lange anhalten"),
+        zone: z.string().optional().describe("art=ort: Zone aus Home Assistant, z. B. home, Arbeit"),
+        ereignis: z.enum(["enter", "leave"]).optional().describe("art=ort"),
+        absender: z.string().optional().describe("art=mail: Teil der Absenderadresse oder des Namens"),
+        betreff: z.string().optional().describe("art=mail: Teil des Betreffs"),
+        postfach: z.string().optional().describe("art=mail: nur dieses Postfach"),
+        instruction: z.string().min(5).max(1500).describe("Was du dann tun sollst – vollständig, mit allem Zusammenhang"),
+        bereich: z.enum(AGENT_KEYS).default("koordinator"),
+        jedes_mal: z.boolean().default(false).describe("true = bei jedem Eintreten (frühestens alle 10 Min.), false = einmal"),
+        gueltig_tage: z.number().int().min(1).max(365).default(30),
+      },
+      safe(async (a) => {
+        let trigger: Trigger;
+        if (a.art === "geraet") {
+          if (!a.entity_id || !a.bedingung) throw new Error("entity_id und bedingung angeben");
+          if (a.bedingung !== "changes" && a.wert === undefined) throw new Error("wert angeben");
+          if (!entityAllowed(a.entity_id, ctx.config.ha_entities)) throw new Error(`${a.entity_id} ist für den Hausgeist nicht freigegeben (App → Einstellungen → Smart Home)`);
+          trigger = { type: "ha_state", entity_id: a.entity_id, condition: a.bedingung, value: a.wert, for_minutes: a.minuten };
+        } else if (a.art === "ort") {
+          if (!a.zone || !a.ereignis) throw new Error("zone und ereignis angeben");
+          trigger = { type: "zone", zone: a.zone, event: a.ereignis };
+        } else {
+          if (ctx.user.role === "child") throw new Error("Mail-Auslöser sind nur für Erwachsene");
+          if (!a.absender && !a.betreff) throw new Error("absender oder betreff angeben");
+          trigger = { type: "mail", from: a.absender, subject: a.betreff, mailbox: a.postfach };
+        }
+        const w = events.add({
+          user_id: ctx.user.id, trigger, instruction: a.instruction, agent: a.bereich, every_time: a.jedes_mal,
+          expires: new Date(Date.now() + a.gueltig_tage * 86_400_000).toISOString(),
+        });
+        return ok(`Ich wecke mich, wenn: ${describeTrigger(trigger)}${a.jedes_mal ? " (jedes Mal)" : " (einmal)"} – gültig bis ${berlinText(new Date(w.expires))}. id ${w.id}`);
+      })),
 
-    tool("cancel_wakeup", "Geplante Weckzeit löschen (id aus list_wakeups).", { id: z.string().uuid() }, safe(async (a) =>
-      ok(wakeups.remove(a.id, ctx.user.id) ? "Gelöscht" : "Nicht gefunden")))
+    tool("list_wakeups", "Geplante Weckzeiten und Ereignis-Auslöser (eigene Folgeaufträge) der Person.", {}, safe(async () =>
+      ok({
+        zeitpunkte: wakeups.list(ctx.user.id).map((w) => ({ id: w.id, wann: berlinText(new Date(w.at)), wiederholung: w.repeat, bereich: AGENT_NAMES[w.agent] ?? w.agent, auftrag: w.instruction })),
+        ereignisse: events.list(ctx.user.id).map((e) => ({ id: e.id, wenn: describeTrigger(e.trigger), jedes_mal: e.every_time, bis: berlinText(new Date(e.expires)), ausgeloest: e.fired_count, bereich: AGENT_NAMES[e.agent] ?? e.agent, auftrag: e.instruction })),
+      }))),
+
+    tool("cancel_wakeup", "Geplante Weckzeit oder Ereignis-Auslöser löschen (id aus list_wakeups).", { id: z.string().uuid() }, safe(async (a) =>
+      ok(wakeups.remove(a.id, ctx.user.id) || events.remove(a.id, ctx.user.id) ? "Gelöscht" : "Nicht gefunden")))
     ,
 
     tool("adjust_agent",

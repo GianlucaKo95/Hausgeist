@@ -55,3 +55,17 @@ test("Wetter: Briefingzeile und Zuhause-Koordinaten", () => {
   });
   assert.equal(line, "Wetter: 1–7 °C, Regen, Regen 80 % ab 15:00 Uhr, jetzt 4 °C · Frost in der Nacht");
 });
+
+import { EventWakeups, describeTrigger } from "../dist/core/agent-tuning.js";
+test("Ereignis-Auslöser: anlegen, ablaufen, beschreiben", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hg-"));
+  const e = new EventWakeups(dir);
+  const a = e.add({ user_id: "u", trigger: { type: "ha_state", entity_id: "sensor.mg_soc", condition: "above", value: "80" }, instruction: "Laden stoppen vorschlagen", agent: "household", every_time: false, expires: new Date(Date.now() + 86_400_000).toISOString() });
+  e.add({ user_id: "u", trigger: { type: "mail", from: "vermieter" }, instruction: "x", agent: "communication", every_time: true, expires: new Date(Date.now() - 1000).toISOString() });
+  assert.equal(e.list("u").length, 1);
+  assert.equal(describeTrigger(a.trigger), "sensor.mg_soc über 80");
+  assert.equal(describeTrigger({ type: "zone", zone: "home", event: "leave" }), "verlassen von home");
+  e.update(a.id, { last: "70" });
+  assert.equal(e.list("u")[0].last, "70");
+  assert.equal(e.remove(a.id, "u"), true);
+});
