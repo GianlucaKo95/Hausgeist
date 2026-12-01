@@ -130,8 +130,10 @@ Prüfe kurz und gezielt (höchstens 6 Werkzeug-Aufrufe), was in den nächsten ~3
 - Haus und Auto (Ladestand vor Fahrten, Geräte, Energie), Einkaufsliste
 ${due.length ? `\nNachhaken – das ist offen geblieben, prüf den Stand und greif es auf, wenn es noch aktuell ist:\n${due.map((f) => `- ${f.about}`).join("\n")}\n` : ""}
 ${already.length ? `Heute schon von dir aus gemeldet (nicht wiederholen):\n${already.map((h) => `- [${h.kind}] ${h.text.slice(0, 140)}`).join("\n")}\n` : ""}${learning ? `Rückmeldungen von ${u.name} zu früheren Hinweisen – richte dich danach:\n${learning}\n` : ""}
-Melde dich nur, wenn es etwas Neues, Konkretes und Nützliches gibt, das ${u.name} nicht ohnehin weiß – keine Zusammenfassungen, kein Small Talk.
-Dann: eine kurze, direkte Nachricht (2–4 Sätze) mit einem konkreten Angebot, was du sofort erledigen kannst („Soll ich …?“). Nichts ohne Freigabe ausführen, was sonst eine Freigabe braucht.
+Du bist ${u.name}s persönlicher Assistent: Halte Arbeit fern. Was du ohne Freigabe darfst (nachsehen, Erinnerungen und Termine im eigenen/gemeinsamen Kalender, Einkaufsliste, Notizen, Entwürfe, Nachhaken planen, Geräte-Zeitpläne für unkritische Geräte), ERLEDIGST du jetzt direkt mit deinen Agenten, statt es anzubieten.
+Was eine Freigabe braucht (Mail senden, bestellen, zahlen, Termine anderer), bereitest du vollständig vor und legst es zur Freigabe vor – dann reicht ${u.name} ein Tippen.
+Melde dich nur, wenn du etwas erledigt oder vorbereitet hast oder ${u.name} etwas wissen/entscheiden muss, das neu und relevant ist – keine Zusammenfassungen, kein Small Talk.
+Dann: eine kurze, direkte Nachricht (2–4 Sätze): zuerst was du erledigt hast („Erledigt: …“), dann was auf ${u.name} wartet (Freigabe oder eine einzige klare Frage mit Empfehlung).
 Letzte Zeile: [art: stichwort] – ein Wort für die Art des Hinweises (z. B. termin, wetter, frist, rechnung, mail, auto, einkauf, haus, nachhaken).
 Gibt es nichts, das sich wirklich lohnt, antworte ausschließlich mit: NICHTS`;
       let conv: Awaited<ReturnType<Conversations["createFor"]>> | null = null;
@@ -231,8 +233,20 @@ Gibt es nichts, das sich wirklich lohnt, antworte ausschließlich mit: NICHTS`;
           if (!/geburtstag|\bgeb\.|birthday|🎂/i.test(e.title)) continue;
           const days = Math.round((Date.parse(`${e.start.slice(0, 10)}T12:00:00`) - Date.parse(`${today}T12:00:00`)) / 86_400_000);
           if (!Number.isFinite(days) || days < 2 || days > 6) continue;
-          await this.deliver(u, "geburtstag", `geb|${e.title}|${e.start.slice(0, 10)}`,
-            `In ${days} Tagen: ${e.title}. Soll ich Geschenkideen suchen, etwas bestellen oder dich am Tag ans Gratulieren erinnern?`);
+          const key = `geb|${e.title}|${e.start.slice(0, 10)}`;
+          if (!this.hub.allowed(u.id, "geburtstag", key)) continue;
+          // Erinnerung am Tag selbst gleich anlegen (Stufe 1) – nicht erst fragen
+          const at = parseBerlin(`${e.start.slice(0, 10)}T09:00`);
+          let reminded = false;
+          if (at.getTime() > Date.now()) {
+            const { error } = await db().from("reminders").upsert(
+              { user_id: u.id, message: `Heute: ${e.title} – gratulieren nicht vergessen`, due_at: at.toISOString(), repeat: "none", source_key: `geb-${u.id}-${e.start.slice(0, 10)}-${e.title}`.slice(0, 200) },
+              { onConflict: "source_key", ignoreDuplicates: true },
+            );
+            reminded = !error;
+          }
+          await this.deliver(u, "geburtstag", key,
+            `In ${days} Tagen: ${e.title}.${reminded ? " Ich erinnere dich am Tag um 9 Uhr ans Gratulieren." : ""} Soll ich Geschenkideen passend zu Person und Budget raussuchen?`);
         }
       }
     }
