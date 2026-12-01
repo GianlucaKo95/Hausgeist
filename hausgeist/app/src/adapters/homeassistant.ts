@@ -47,7 +47,18 @@ export class HomeAssistant {
     if (!res.ok) throw new Error(`notify.${service} fehlgeschlagen: ${res.status} ${await res.text()}`);
   }
 
+  private statesCache: { at: number; p: Promise<{ entity_id: string; state: string; attributes: Record<string, unknown>; last_changed: string }[]> } | null = null;
+
+  /** Alle Zustände – mehrere Abfragen innerhalb von 5 Sekunden teilen sich eine Antwort. */
   async states(): Promise<{ entity_id: string; state: string; attributes: Record<string, unknown>; last_changed: string }[]> {
+    if (this.statesCache && Date.now() - this.statesCache.at < 5_000) return this.statesCache.p;
+    const p = this.fetchStates();
+    this.statesCache = { at: Date.now(), p };
+    p.catch(() => { this.statesCache = null; });
+    return p;
+  }
+
+  private async fetchStates(): Promise<{ entity_id: string; state: string; attributes: Record<string, unknown>; last_changed: string }[]> {
     const res = await fetch(`${this.config.haBaseUrl}/states`, { headers: this.headers() });
     if (!res.ok) throw new Error(`states: ${res.status}`);
     return res.json() as Promise<{ entity_id: string; state: string; attributes: Record<string, unknown>; last_changed: string }[]>;
@@ -84,6 +95,7 @@ export class HomeAssistant {
   }
 
   async callService(domain: string, service: string, data: Record<string, unknown>): Promise<void> {
+    this.statesCache = null; // nach dem Schalten frisch lesen
     const res = await fetch(`${this.config.haBaseUrl}/services/${domain}/${service}`, {
       method: "POST",
       headers: this.headers(),
@@ -95,6 +107,7 @@ export class HomeAssistant {
   /** Einzelner WebSocket-Befehl, z. B. config/area_registry/list. */
   /** Dienst mit Rückgabewert (z. B. todo.get_items). */
   async callServiceWithResponse<T>(domain: string, service: string, data: Record<string, unknown>): Promise<T> {
+    this.statesCache = null;
     const res = await fetch(`${this.config.haBaseUrl}/services/${domain}/${service}?return_response`, {
       method: "POST",
       headers: this.headers(),

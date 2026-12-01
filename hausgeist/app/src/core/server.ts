@@ -4,7 +4,7 @@ import type { CalendarHub } from "../adapters/calendar.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Config } from "./config.js";
 import { canApprove, type AppUser } from "./checks.js";
-import { db, listUsers } from "./db.js";
+import { db, listUsers, invalidateUsers } from "./db.js";
 import type { MasterAgent, ChatAttachment } from "../agents/master.js";
 import { saveUpload } from "./uploads.js";
 import { isSupportedMime } from "../agents/extract.js";
@@ -368,9 +368,12 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
           })().catch(() => null),
           (async () => {
             const out: Record<string, { value: number; unit: string | null }> = {};
-            for (const [key, id] of Object.entries(config.energy ?? {})) {
-              if (!id) continue;
-              const st = await ha.state(id as string).catch(() => null);
+            const wanted = Object.entries(config.energy ?? {}).filter(([, id]) => id);
+            if (!wanted.length) return null;
+            // Ein Abruf für alle Sensoren statt einer Anfrage pro Sensor
+            const all = new Map((await ha.states()).map((s) => [s.entity_id, s]));
+            for (const [key, id] of wanted) {
+              const st = all.get(id as string) ?? null;
               const v = st ? Number(st.state) : NaN;
               if (Number.isFinite(v)) out[key] = { value: v, unit: (st?.attributes.unit_of_measurement as string | undefined) ?? null };
             }
@@ -423,6 +426,7 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
         if (!/^[0-9a-f]{64,200}$/i.test(token)) return json(res, 400, { error: "Ungültiges Geräte-Token" });
         if (req.method === "DELETE") {
           await db().from("push_devices").delete().eq("token", token).eq("user_id", user.id);
+          invalidateUsers();
           return json(res, 200, { ok: true });
         }
         const environment = body.environment === "sandbox" ? "sandbox" : "production";
@@ -431,6 +435,7 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
           { onConflict: "token" },
         );
         if (error) throw error;
+        invalidateUsers();
         return json(res, 200, { ok: true });
       }
 

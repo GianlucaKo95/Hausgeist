@@ -18,7 +18,7 @@ import type { SettingsStore } from "./settings.js";
 import { isValidIban, normalizeIban, type AppUser } from "./checks.js";
 import { logger } from "./log.js";
 const log = logger("admin");
-import { db, audit, listUsers } from "./db.js";
+import { db, audit, listUsers, invalidateUsers } from "./db.js";
 import { AppleCalendar } from "../adapters/calendar.js";
 import type { HomeAssistant } from "../adapters/homeassistant.js";
 
@@ -428,6 +428,7 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       const q = userRoute[1] ? db().from("users").update(row).eq("id", userRoute[1]) : db().from("users").insert(row);
       const { error } = await q;
       if (error) throw new HttpError(400, error.message.includes("users_email_unique") ? "E-Mail ist schon vergeben" : error.message);
+      invalidateUsers();
       await audit({ agent: "admin", action: "user_saved", level: 1, result: b.name, user_id: user.id });
       json(res, 200, { ok: true });
       return true;
@@ -437,6 +438,7 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       if (userRoute[1] === user.id) throw new HttpError(400, "Du kannst dich nicht selbst löschen.");
       const { error } = await db().from("users").delete().eq("id", userRoute[1]);
       if (error) throw new HttpError(409, "Person hat noch Einträge (Aufgaben, Freigaben …) und kann nicht gelöscht werden.");
+      invalidateUsers();
       json(res, 200, { ok: true });
       return true;
     }

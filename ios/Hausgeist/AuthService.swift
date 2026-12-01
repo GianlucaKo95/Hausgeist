@@ -49,6 +49,7 @@ final class AuthService {
 
     /// Abmelden. Nur dieses Gerät – andere Geräte bleiben angemeldet.
     func signOut(remote: Bool = true) async {
+        UserDefaults.standard.removeObject(forKey: "overviewCache") // gehört zur abgemeldeten Person
         if remote, let token = session?.accessToken,
            var comps = URLComponents(url: AppConfig.supabaseURL.appending(path: "auth/v1/logout"), resolvingAgainstBaseURL: false) {
             comps.queryItems = [URLQueryItem(name: "scope", value: "local")]

@@ -25,7 +25,19 @@ export function enableAppPush(on: boolean): void {
  * Nutzer des Haushalts. notify_service sagt, wie jemand erreichbar ist:
  * "app:<id>" (Hausgeist-App, ggf. mit "|<HA-Dienst>" als Rückfall) oder ein HA-Dienst.
  */
+/** Personen ändern sich selten, werden aber bei jeder Anfrage gebraucht – eine Minute merken. */
+let usersCache: { at: number; users: Promise<AppUser[]> } | null = null;
+export function invalidateUsers(): void { usersCache = null; }
+
 export async function listUsers(): Promise<AppUser[]> {
+  if (usersCache && Date.now() - usersCache.at < 60_000) return usersCache.users;
+  const p = loadUsers();
+  usersCache = { at: Date.now(), users: p };
+  p.catch(() => { usersCache = null; });
+  return p;
+}
+
+async function loadUsers(): Promise<AppUser[]> {
   const { data, error } = await db()
     .from("users")
     .select("id, name, role, approval_limit_cents, ha_user_id, notify_service");

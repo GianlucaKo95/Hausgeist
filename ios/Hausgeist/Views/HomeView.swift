@@ -2,8 +2,8 @@ import SwiftUI
 
 // MARK: - Daten
 
-struct Overview: Decodable {
-    struct Event: Decodable, Hashable {
+struct Overview: Codable {
+    struct Event: Codable, Hashable {
         let title: String
         let start: String
         let end: String?
@@ -11,11 +11,11 @@ struct Overview: Decodable {
         let location: String?
         let calendar: String
     }
-    struct Figure: Decodable, Hashable {
+    struct Figure: Codable, Hashable {
         let value: Double
         let unit: String?
     }
-    struct Recent: Decodable, Hashable, Identifiable {
+    struct Recent: Codable, Hashable, Identifiable {
         let id: String
         let title: String
         let category: String?
@@ -25,6 +25,18 @@ struct Overview: Decodable {
     let events: [Event]?
     let energy: [String: Figure]?
     let recent: [Recent]
+}
+
+/// Letzte Übersicht auf dem Gerät – die Startseite zeigt sie sofort und lädt im Hintergrund nach.
+enum OverviewCache {
+    private static let key = "overviewCache"
+    static func load() -> Overview? {
+        guard let d = UserDefaults.standard.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(Overview.self, from: d)
+    }
+    static func save(_ o: Overview) {
+        if let d = try? JSONEncoder().encode(o) { UserDefaults.standard.set(d, forKey: key) }
+    }
 }
 
 extension APIClient {
@@ -45,7 +57,7 @@ struct HomeView: View {
     var onApprovals: () -> Void
     var onConversation: (String) -> Void
 
-    @State private var data: Overview?
+    @State private var data: Overview? = AppConfig.isDemo ? nil : OverviewCache.load()
     @State private var error: String?
 
     var body: some View {
@@ -232,10 +244,13 @@ struct HomeView: View {
             return
         }
         do {
-            data = try await APIClient(auth: auth).overview()
+            let fresh = try await APIClient(auth: auth).overview()
+            data = fresh
+            if !AppConfig.isDemo { OverviewCache.save(fresh) }
             error = nil
         } catch {
-            self.error = "Übersicht nicht erreichbar – Add-on aktuell?"
+            // Mit gespeicherter Übersicht nur dezent melden statt alles leer zu zeigen
+            self.error = data == nil ? "Übersicht nicht erreichbar – Add-on aktuell?" : nil
         }
     }
 }

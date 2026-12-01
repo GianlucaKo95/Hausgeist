@@ -85,10 +85,17 @@ function toIcal(iso: string): string {
   return new Date(iso).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
 }
 
+/** Vorrat an Terminen pro Kalender: gestern bis +62 Tage, neu geladen nur bei Änderung (ctag) oder nach 30 Min. */
+const CACHE_BACK = 2 * 86_400_000;
+const CACHE_AHEAD = 62 * 86_400_000;
+const CACHE_MAX_AGE = 30 * 60_000;
+
 export class AppleCalendar {
   private client: DAVClient | null = null;
   private calendars: DAVCalendar[] = [];
   private calendarsAt = 0;
+  private cache = new Map<string, { ctag: string | null; from: number; to: number; at: number; events: CalendarEvent[] }>();
+  private loading = new Map<string, Promise<void>>();
 
   constructor(private readonly config: Config) {}
 
@@ -101,6 +108,42 @@ export class AppleCalendar {
     this.client = null;
     this.calendars = [];
     this.calendarsAt = 0;
+    this.cache.clear();
+  }
+
+  /** Nach eigenen Änderungen den Vorrat dieses Kalenders verwerfen. */
+  private invalidate(url?: string): void {
+    if (url) this.cache.delete(url); else this.cache.clear();
+  }
+
+  private async fetchRange(client: DAVClient, cal: DAVCalendar, fromIso: string, toIso: string): Promise<CalendarEvent[]> {
+    const out: CalendarEvent[] = [];
+    // expand: Der Server löst Serientermine (z. B. wöchentliches Training) in einzelne Termine auf.
+    const objs = await client.fetchCalendarObjects({ calendar: cal, timeRange: { start: fromIso, end: toIso }, expand: true });
+    for (const o of objs) if (o.data) {
+      const evs = parseEvents(String(o.data), String(cal.displayName ?? ""));
+      const series = evs.length > 1;
+      out.push(...evs.map((e) => ({ ...e, ref: o.url, recurring: e.recurring || series })));
+    }
+    return out;
+  }
+
+  /** Vorrat für einen Kalender sicherstellen: nur neu laden, wenn sich der Kalender geändert hat (ctag). */
+  private async ensure(client: DAVClient, cal: DAVCalendar): Promise<void> {
+    const c = this.cache.get(cal.url);
+    const now = Date.now();
+    const ctag = (cal.ctag ?? cal.syncToken ?? null) as string | null;
+    const fresh = c && (ctag ? c.ctag === ctag : true) && now - c.at < CACHE_MAX_AGE && c.from <= now - CACHE_BACK / 2 && c.to >= now + CACHE_AHEAD / 2;
+    if (fresh) return;
+    const running = this.loading.get(cal.url);
+    if (running) return running;
+    const p = (async () => {
+      const from = now - CACHE_BACK, to = now + CACHE_AHEAD;
+      const events = await this.fetchRange(client, cal, new Date(from).toISOString(), new Date(to).toISOString());
+      this.cache.set(cal.url, { ctag, from, to, at: Date.now(), events });
+    })().finally(() => this.loading.delete(cal.url));
+    this.loading.set(cal.url, p);
+    return p;
   }
 
   /** Nur Terminkalender (keine Erinnerungslisten), frisch von iCloud. */
@@ -151,16 +194,23 @@ export class AppleCalendar {
   }
 
   async events(fromIso: string, toIso: string, names?: string[]): Promise<CalendarEvent[]> {
-    const client = await this.connect();
+    // Kalenderliste (mit ctag = Änderungsmerkmal) höchstens einmal pro Minute frisch holen – billig
+    const client = await this.connect(60_000);
     const selected = names?.length ? names.map((n) => this.find(n)) : this.calendars;
+    const from = Date.parse(fromIso), to = Date.parse(toIso);
     const all: CalendarEvent[] = [];
-    for (const cal of selected) {
-      // expand: Der Server löst Serientermine (z. B. wöchentliches Training) in einzelne Termine auf.
-      const objs = await client.fetchCalendarObjects({ calendar: cal, timeRange: { start: fromIso, end: toIso }, expand: true });
-      for (const o of objs) if (o.data) {
-        const evs = parseEvents(String(o.data), String(cal.displayName ?? ""));
-        const series = evs.length > 1;
-        all.push(...evs.map((e) => ({ ...e, ref: o.url, recurring: e.recurring || series })));
+    const inWindow = Number.isFinite(from) && Number.isFinite(to) && from >= Date.now() - CACHE_BACK && to <= Date.now() + CACHE_AHEAD;
+    if (!inWindow) {
+      // Weit in Vergangenheit oder Zukunft: direkt abfragen
+      for (const cal of selected) all.push(...(await this.fetchRange(client, cal, fromIso, toIso)));
+    } else {
+      await Promise.all(selected.map((cal) => this.ensure(client, cal)));
+      const t = (v: string) => Date.parse(v.length === 10 ? `${v}T00:00:00` : v);
+      for (const cal of selected) {
+        for (const e of this.cache.get(cal.url)?.events ?? []) {
+          const s = t(e.start), en = e.end ? t(e.end) : s;
+          if (en >= from && s < to) all.push(e);
+        }
       }
     }
     const t = (v: string) => new Date(v.length === 10 ? `${v}T00:00:00` : v).getTime();
@@ -172,6 +222,7 @@ export class AppleCalendar {
     const cal = this.find(calendarName);
     const uid = randomUUID();
     const res = await client.createCalendarObject({ calendar: cal, iCalString: buildIcal(uid, ev), filename: `${uid}.ics` });
+    this.invalidate(cal.url);
     if (!res.ok) throw new Error(`Termin anlegen fehlgeschlagen: ${res.status}`);
     return uid;
   }
@@ -202,6 +253,7 @@ export class AppleCalendar {
 
   async updateEvent(ref: string, ev: EventInput, moveTo?: string) {
     const { client, cal, obj } = await this.object(ref);
+    this.invalidate(); // Quelle und ggf. Ziel ändern sich
     const uid = String(obj.data).match(/^UID:(.+)$/m)?.[1]?.trim() ?? randomUUID();
     const target = moveTo ? this.find(moveTo) : cal;
     if (target.url !== cal.url) {
@@ -215,7 +267,8 @@ export class AppleCalendar {
   }
 
   async deleteEvent(ref: string) {
-    const { client, obj } = await this.object(ref);
+    const { client, cal, obj } = await this.object(ref);
+    this.invalidate(cal.url);
     const res = await client.deleteCalendarObject({ calendarObject: { url: obj.url, etag: obj.etag } });
     if (!res.ok && res.status !== 404) throw new Error(`Termin löschen fehlgeschlagen: ${res.status}`);
   }
@@ -380,6 +433,7 @@ export class AppleAccounts {
 
 export class CalendarHub {
   private feedCache = new Map<string, { at: number; ics: string }>();
+  private haCache = new Map<string, { at: number; items: Awaited<ReturnType<HomeAssistant["calendarEvents"]>> }>();
 
   constructor(private readonly config: Config, readonly apple: AppleAccounts, private readonly ha: HomeAssistant) {}
 
@@ -447,7 +501,15 @@ export class CalendarHub {
     }
     for (const c of this.config.ha_calendars.filter((c) => want(c.name))) {
       try {
-        const items = await this.ha.calendarEvents(c.entity_id, fromIso, toIso);
+        // Kurz merken (5 Min.) – Übersicht, Losfahren und Hinweise fragen oft dasselbe
+        const key = `${c.entity_id}|${fromIso.slice(0, 13)}|${toIso.slice(0, 13)}`;
+        let hit = this.haCache.get(key);
+        if (!hit || Date.now() - hit.at > 5 * 60_000) {
+          hit = { at: Date.now(), items: await this.ha.calendarEvents(c.entity_id, fromIso, toIso) };
+          this.haCache.set(key, hit);
+          if (this.haCache.size > 200) this.haCache.clear();
+        }
+        const items = hit.items;
         for (const i of items) {
           all.push({
             calendar: c.name, title: i.summary, location: i.location ?? null,

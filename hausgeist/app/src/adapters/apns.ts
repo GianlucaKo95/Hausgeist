@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { connect, type ClientHttp2Session } from "node:http2";
 import { createPrivateKey, sign, type KeyObject } from "node:crypto";
 import type { Config } from "../core/config.js";
-import { db } from "../core/db.js";
+import { db , invalidateUsers } from "../core/db.js";
 import { logger } from "../core/log.js";
 
 const log = logger("push");
@@ -136,6 +136,7 @@ export class ApnsClient {
       if (r.status === 200) delivered = true;
       else if (r.status === 410 || r.reason === "BadDeviceToken" || r.reason === "Unregistered") {
         await db().from("push_devices").delete().eq("token", d.token);
+        invalidateUsers();
         log.info("Abgemeldetes Gerät entfernt");
       } else {
         log.warn(`Push fehlgeschlagen (${r.status} ${r.reason ?? ""})`);
