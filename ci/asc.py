@@ -39,7 +39,7 @@ def api(method, path, body=None):
             raw = r.read()
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
-        print(f"API {method} {path} -> {e.code}: {e.read().decode()[:600]}", file=sys.stderr)
+        print(f"API {method} {path} -> {e.code}: {e.read().decode()[:4000]}", file=sys.stderr)
         raise SystemExit(40)
 
 def create(workdir, bundle_identifier, profile_name):

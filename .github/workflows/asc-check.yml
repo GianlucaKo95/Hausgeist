@@ -14,6 +14,7 @@ jobs:
         run: |
           printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/key.p8"
           ASC_KEY_PATH="$RUNNER_TEMP/key.p8" python3 ci/asc.py status de.hausgeist.koeven
+          ASC_KEY_PATH="$RUNNER_TEMP/key.p8" python3 ci/asc.py capability de.hausgeist.koeven XX_PROBE 2>&1 | tr ',' '\n' | grep -iE "notif|communic|user" || true
       - run: pip install -q pyjwt cryptography requests
       - shell: python
         run: |
