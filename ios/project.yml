@@ -8,7 +8,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "0.33.0"
+    MARKETING_VERSION: "0.34.0"
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: ""          # in Xcode unter Signing & Capabilities setzen
 targets:
@@ -20,6 +20,7 @@ targets:
       - Shared
     dependencies:
       - target: HausgeistWidgets
+      - target: HausgeistNotify
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.hausgeist.koeven
@@ -33,6 +34,7 @@ targets:
       properties:
         aps-environment: development      # beim Archivieren für TestFlight automatisch production
         com.apple.developer.usernotifications.time-sensitive: true
+        com.apple.developer.usernotifications.communication: true
     info:
       path: Hausgeist/Info.plist
       properties:
@@ -63,6 +65,8 @@ targets:
                 UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
         NSSpeechRecognitionUsageDescription: Deine Sprache wird in Text umgewandelt – wenn möglich direkt auf dem iPhone.
         CFBundleDevelopmentRegion: de
+        # Mitteilungen als Nachrichten der Agenten (mit deren Bild)
+        NSUserActivityTypes: [INSendMessageIntent]
         # Widget „Mit Hausgeist sprechen“ öffnet hausgeist://voice
         CFBundleURLTypes:
           - CFBundleURLName: de.hausgeist.koeven
@@ -86,3 +90,22 @@ targets:
         CFBundleDisplayName: Hausgeist
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  HausgeistNotify:
+    type: app-extension
+    platform: iOS
+    sources:
+      - HausgeistNotify
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.hausgeist.koeven.notify
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+    info:
+      path: HausgeistNotify/Info.plist
+      properties:
+        CFBundleDisplayName: Hausgeist
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService

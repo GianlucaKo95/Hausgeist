@@ -1,3 +1,4 @@
+import { syncAvatars } from "./core/avatar-hosting.js";
 import { sender } from "./core/agent-names.js";
 import { hgEvents } from "./core/events.js";
 import { listUsers } from "./core/db.js";
@@ -132,6 +133,7 @@ async function main() {
   const bring = new BringClient(config);
   const shopping = new ShoppingList(config, ha, bring);
   const positions = new Positions(config.dataDir);
+  void syncAvatars(config.dataDir);
   positions.wake = (uid) => apns.requestLocation(uid);
   const alpaca = new AlpacaPaper(() => config.alpaca);
   const intraday = new IntradayEngine(alpaca);

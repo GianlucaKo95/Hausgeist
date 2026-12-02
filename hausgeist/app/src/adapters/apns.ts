@@ -1,3 +1,5 @@
+import { AGENT_PERSONAS } from "../core/agent-names.js";
+import { avatarUrl } from "../core/avatar-hosting.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { connect, type ClientHttp2Session } from "node:http2";
@@ -102,6 +104,14 @@ export class ApnsClient {
    * Kategorie HG_DECISION gesetzt; die App zeigt dann die Knöpfe direkt in der Mitteilung.
    * Gibt true zurück, wenn mindestens ein Gerät erreicht wurde.
    */
+  /** Welcher Agent schreibt? Erkannt am Namen vorn im Titel („Louis · Abo erhöht“). */
+  private senderInfo(title: string, tag?: string): { hg_sender?: { key: string; name: string; role: string; avatar?: string; conversation?: string } } {
+    const name = title.split(" · ")[0].trim();
+    const entry = Object.entries(AGENT_PERSONAS).find(([, p]) => p.name === name);
+    const [key, p] = entry ?? ["koordinator", AGENT_PERSONAS.koordinator];
+    return { hg_sender: { key, name: p.name, role: p.role, avatar: avatarUrl(this.config.dataDir ?? "/data", key), conversation: tag } };
+  }
+
   async notifyUser(userId: string, title: string, message: string, actions: PushAction[] = [], tag?: string): Promise<boolean> {
     if (!this.enabled) return false;
     let devices: { token: string; environment: string }[] | null = null;
@@ -122,11 +132,14 @@ export class ApnsClient {
       aps: {
         alert: { title, body: message },
         sound: "default",
+        "mutable-content": 1,
         "interruption-level": actions.length && !feedback ? "time-sensitive" : "active",
         ...(actions.length === 2 ? { category: feedback ? "HG_FEEDBACK" : "HG_DECISION" } : {}),
         ...(tag ? { "thread-id": tag } : {}),
       },
       hg_actions: actions.map((a) => a.action),
+      // Absender (Agent) mit Bild – die App zeigt die Mitteilung wie eine Nachricht von ihm
+      ...this.senderInfo(title, tag),
       // Gespräch, das der Hausgeist selbst begonnen hat – Antippen öffnet es direkt
       ...(tag?.startsWith("conv:") ? { hg_conversation: tag.slice(5) } : {}),
     };

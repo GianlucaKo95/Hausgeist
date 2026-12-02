@@ -1,3 +1,4 @@
+import { publishAvatar } from "./avatar-hosting.js";
 import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { sender, displayCategory, AGENT_PERSONAS } from "./agent-names.js";
@@ -209,13 +210,18 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
         }
         if (req.method === "PUT" || req.method === "DELETE") {
           if (user.role !== "admin") return json(res, 403, { error: "Nur der Admin kann Bilder des Teams ändern." });
-          if (req.method === "DELETE") { try { unlinkSync(file); } catch { /* war keins */ } return json(res, 200, { ok: true }); }
+          if (req.method === "DELETE") {
+            try { unlinkSync(file); } catch { /* war keins */ }
+            void publishAvatar(config.dataDir, avatarMatch[1], null);
+            return json(res, 200, { ok: true });
+          }
           const b = await readBody(req, 1_200_000);
           const data = Buffer.from(String(b.jpeg_base64 ?? ""), "base64");
           // Nur echte JPEGs (FF D8 FF) bis 800 KB
           if (data.length < 200 || data.length > 800_000 || data[0] !== 0xff || data[1] !== 0xd8 || data[2] !== 0xff) return json(res, 400, { error: "Bitte ein JPEG bis 800 KB schicken." });
           mkdirSync(join(config.dataDir, "avatars"), { recursive: true });
           writeFileSync(file, data);
+          void publishAvatar(config.dataDir, avatarMatch[1], data);
           return json(res, 200, { ok: true, version: Date.now() });
         }
       }
