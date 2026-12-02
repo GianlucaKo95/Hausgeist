@@ -800,6 +800,8 @@ Newsletter und Werbung nur als eine Zeile „x Newsletter/Werbung“. Wenn es ni
       }
       const nothing = !summary.trim() || /^NICHTS\b/.test(summary.trim());
       await audit({ agent: "routine", action: "mail-ueberblick-ergebnis", level: 0, user_id: user.id, result: nothing ? "nichts" : "gesendet", detail: { mails: lines.length, probleme: problems.slice(0, 5), text: summary.slice(0, 300) } }).catch(() => undefined);
+      // Keine neuen Mails (und alles lesbar): keine Mitteilung
+      if (!lines.length && !problems.length) continue;
       const text = nothing
         ? lines.length ? `Seit ${sinceText} ${lines.length} neue ungelesene Mail${lines.length === 1 ? "" : "s"}, nichts Wichtiges dabei.` : `Seit ${sinceText} keine neuen ungelesenen Mails.`
         : summary.slice(0, 1400);
