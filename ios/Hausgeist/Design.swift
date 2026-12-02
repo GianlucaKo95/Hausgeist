@@ -41,7 +41,8 @@ struct HGCard<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        content
+        // VStack, damit mehrere Zeilen eine gemeinsame Karte bilden (nicht je Zeile eine)
+        VStack(alignment: .leading, spacing: 0) { content }
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(HG.surface, in: RoundedRectangle(cornerRadius: HG.radius, style: .continuous))

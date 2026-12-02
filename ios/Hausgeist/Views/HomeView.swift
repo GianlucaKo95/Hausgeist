@@ -198,7 +198,7 @@ struct HomeView: View {
                         .frame(minWidth: 44)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(n == 1 ? "Freigabe wartet auf dich" : "Freigaben warten auf dich").font(HG.title).foregroundStyle(.primary)
-                        Text("Alles vorbereitet – ein Tippen genügt").font(HG.caption).foregroundStyle(.secondary)
+                        Text("Alles vorbereitet").font(HG.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Image(systemName: "chevron.right").font(HG.caption).foregroundStyle(.tertiary)
