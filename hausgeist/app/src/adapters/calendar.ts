@@ -182,6 +182,16 @@ export class AppleCalendar {
     return client;
   }
 
+  /** Farben der Kalender wie in Apple Kalender (Name → #RRGGBB), soweit schon geladen. */
+  colors(): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const c of this.calendars) {
+      const hex = String((c as { calendarColor?: string }).calendarColor ?? "").match(/^#?([0-9a-f]{6})/i)?.[1];
+      if (hex) out[String(c.displayName ?? c.url)] = `#${hex.toUpperCase()}`;
+    }
+    return out;
+  }
+
   async listCalendars(): Promise<string[]> {
     await this.connect(30_000);
     return this.calendars.map((c) => String(c.displayName ?? c.url));
@@ -393,6 +403,12 @@ export class AppleAccounts {
     return { cal: x.cal, p: x.p, inner: m[2] };
   }
 
+  colors(): Record<string, string> {
+    const out = this.main.enabled ? this.main.colors() : {};
+    for (const x of this.list()) for (const [n, c] of Object.entries(x.cal.colors())) out[AppleAccounts.prefix(x.p) + n] = c;
+    return out;
+  }
+
   /** Kalender mit Besitzer-ID (null = Haushalt). viewer: nur Haushalt + eigene. */
   async calendars(viewer?: string | null): Promise<{ name: string; private_to: string | null }[]> {
     const out: { name: string; private_to: string | null }[] = [];
@@ -473,6 +489,11 @@ export class CalendarHub {
   private haCache = new Map<string, { at: number; items: Awaited<ReturnType<HomeAssistant["calendarEvents"]>> }>();
 
   constructor(private readonly config: Config, readonly apple: AppleAccounts, private readonly ha: HomeAssistant) {}
+
+  /** Farbe eines Kalenders (aus iCloud), sonst undefined – die App wählt dann selbst eine feste Farbe. */
+  colorOf(calendar: string): string | undefined {
+    try { return this.apple.colors()[calendar]; } catch { return undefined; }
+  }
 
   get enabled(): boolean {
     return this.apple.enabled || this.config.calendar_feeds.length > 0 || this.config.ha_calendars.length > 0;

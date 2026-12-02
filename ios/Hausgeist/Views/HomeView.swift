@@ -10,6 +10,8 @@ struct Overview: Codable {
         let all_day: Bool
         let location: String?
         let calendar: String
+        /// Farbe des Kalenders aus iCloud (#RRGGBB), sonst eine feste Farbe je Kalendername
+        var color: String? = nil
     }
     struct Figure: Codable, Hashable {
         let value: Double
@@ -248,7 +250,7 @@ struct HomeView: View {
                 Text(timeText(e)).font(HG.title.monospacedDigit())
             }
             .frame(width: 76, alignment: .leading)
-            RoundedRectangle(cornerRadius: 2).fill(HG.accent.opacity(0.5)).frame(width: 3, height: 32)
+            RoundedRectangle(cornerRadius: 2).fill(CalendarColor.of(e.calendar, hex: e.color)).frame(width: 4, height: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text(e.title).font(HG.body).lineLimit(2)
                 Text([e.location, e.calendar].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
@@ -350,5 +352,29 @@ struct HomeView: View {
             // Mit gespeicherter Übersicht nur dezent melden statt alles leer zu zeigen
             self.error = data == nil ? "Übersicht nicht erreichbar – Add-on aktuell?" : nil
         }
+    }
+}
+
+/// Farbe je Kalender: die aus iCloud, sonst eine feste aus einer Palette (gleicher Name → gleiche Farbe).
+enum CalendarColor {
+    private static let palette: [Color] = [
+        Color(red: 0.20, green: 0.47, blue: 0.96), Color(red: 0.95, green: 0.42, blue: 0.20), Color(red: 0.20, green: 0.70, blue: 0.40),
+        Color(red: 0.62, green: 0.35, blue: 0.85), Color(red: 0.93, green: 0.26, blue: 0.42), Color(red: 0.95, green: 0.70, blue: 0.10),
+        Color(red: 0.10, green: 0.65, blue: 0.75), Color(red: 0.55, green: 0.42, blue: 0.30),
+    ]
+
+    static func of(_ calendar: String, hex: String?) -> Color {
+        if let hex, let c = Color(hex: hex) { return c }
+        // stabiler Hash (hashValue ändert sich bei jedem Start)
+        let h = calendar.lowercased().unicodeScalars.reduce(UInt32(5381)) { ($0 &* 33) &+ $1.value }
+        return palette[Int(h % UInt32(palette.count))]
+    }
+}
+
+extension Color {
+    init?(hex: String) {
+        let s = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard s.count >= 6, let v = UInt32(s.prefix(6), radix: 16) else { return nil }
+        self.init(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
     }
 }

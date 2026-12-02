@@ -416,7 +416,7 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
               .filter((e) => (e.allDay ? new Date(e.start).getTime() + 86_400_000 : new Date(e.end ?? e.start).getTime()) > now)
               .sort((x, y) => x.start.localeCompare(y.start))
               .slice(0, 5)
-              .map((e) => ({ title: e.title, start: e.start, end: e.end, all_day: e.allDay, location: e.location, calendar: e.calendar }));
+              .map((e) => ({ title: e.title, start: e.start, end: e.end, all_day: e.allDay, location: e.location, calendar: e.calendar, color: cal.colorOf(e.calendar) ?? null }));
             overviewEvents.set(user.id, { at: now, events: list });
             return list;
           })().catch(() => null),
