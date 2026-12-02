@@ -19,6 +19,8 @@ export interface SentHint {
   key: string;
   text: string;
   conv_id?: string;
+  /** false = normale Mitteilung (Erinnerung, Überblick …), zählt nicht zum Tageslimit der proaktiven Hinweise */
+  budget?: boolean;
   feedback?: "yes" | "no";
   note?: string;
 }
@@ -88,7 +90,7 @@ export class ProactiveHub {
     if (inQuietHours(berlinTime(now), s.quiet_start, s.quiet_end)) return 0;
     if (this.isMuted(userId, "*", now)) return 0;
     const today = berlinDay(now);
-    const used = this.store.sent.filter((x) => x.user_id === userId && berlinDay(new Date(x.at)) === today).length;
+    const used = this.store.sent.filter((x) => x.user_id === userId && x.budget !== false && berlinDay(new Date(x.at)) === today).length;
     return Math.max(0, s.max_per_day - used);
   }
 
@@ -156,7 +158,7 @@ export class ProactiveHub {
   /** Heute schon Gemeldetes (für die Mitdenk-Runde, damit nichts doppelt kommt). */
   today(userId: string, now = new Date()): SentHint[] {
     const d = berlinDay(now);
-    return this.store.sent.filter((s) => s.user_id === userId && berlinDay(new Date(s.at)) === d);
+    return this.store.sent.filter((s) => s.user_id === userId && s.budget !== false && berlinDay(new Date(s.at)) === d);
   }
 
   /** Kurzfassung der Rückmeldungen – geht in die Mitdenk-Runde, damit der Hausgeist daraus lernt. */

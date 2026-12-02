@@ -23,7 +23,8 @@ import { initUploads } from "./core/uploads.js";
 import { SettingsStore } from "./core/settings.js";
 import { HomeAssistant } from "./adapters/homeassistant.js";
 import { ProactiveHub } from "./core/proactive.js";
-import { PushInbox } from "./core/push-inbox.js";
+import { PushInbox, pushKind, isCritical } from "./core/push-inbox.js";
+import { FEEDBACK_YES, FEEDBACK_NO } from "./core/proactive-routines.js";
 import { BankSync } from "./core/banking-sync.js";
 import { AppleAccounts, AppleCalendar, CalendarHub } from "./adapters/calendar.js";
 import { Paperless } from "./adapters/paperless.js";
@@ -48,15 +49,32 @@ async function main() {
     .then((r) => r.ok ? log.info("Home Assistant erreichbar") : log.error(`Home Assistant lehnt ab: HTTP ${r.status}`))
     .catch((e) => log.error("Home Assistant nicht erreichbar", e));
   const apns = new ApnsClient(config);
+  const proactive = new ProactiveHub(config.dataDir, () => config.proactive);
   if (apns.enabled) {
     enableAppPush(true);
     const inbox = new PushInbox(config.dataDir);
     ha.setAppSender(async (userId, title, message, acts, tag) => {
+      // Dieselbe Mitteilung nicht immer wieder (12 Std.)
+      if (!acts.length && inbox.isDuplicate(userId, title, message)) {
+        log.info(`Mitteilung „${title}“ an ${userId.slice(0, 8)} übersprungen – gleicher Inhalt schon gesendet`);
+        return true;
+      }
+      const kind = pushKind(title);
+      const critical = isCritical(title);
+      // Hat die Person diese Art zweimal „Nicht nötig“ genannt (und nie „Hilfreich“), nur noch im Verlauf ablegen
+      const muted = !acts.length && !critical && proactive.suppressed(userId, kind);
       // Ohne eigenes Gespräch: Mitteilung im Verlauf ablegen, damit ein Tippen sie öffnet
       if (!tag?.startsWith("conv:")) {
         const id = await inbox.file_(userId, title, message);
         if (id) tag = `conv:${id}`;
       }
+      if (muted) { log.info(`Mitteilung „${title}“ stumm (Rückmeldung „nicht nötig“) – nur im Verlauf`); return true; }
+      // Jede reine Info-Mitteilung lässt sich bewerten (lange drücken → Hilfreich / Nicht nötig)
+      if (!acts.length && !critical) {
+        const h = proactive.record({ user_id: userId, kind, key: `push|${title}|${message.slice(0, 60)}`, text: message.slice(0, 300), conv_id: tag?.slice(5), budget: false });
+        acts = [{ action: `${FEEDBACK_YES}${h.id}`, title: "Hilfreich" }, { action: `${FEEDBACK_NO}${h.id}`, title: "Nicht nötig" }];
+      }
+      log.info(`Mitteilung „${title}“ an ${userId.slice(0, 8)}`);
       return apns.notifyUser(userId, title, message, acts, tag);
     });
     log.info("Push über die Hausgeist-App aktiv");
@@ -119,7 +137,6 @@ async function main() {
   const tv = new TvHub(config.dataDir);
   let settingsRef: SettingsStore | undefined;
   const saveSettings = async (patch: Record<string, unknown>) => { await settingsRef?.update(patch); };
-  const proactive = new ProactiveHub(config.dataDir, () => config.proactive);
   const banking = new BankSync(config, fints);
   const base = { config, ha, calendar, paperless, actions, finance, intake, shopping, fritz, pc, positions, tv, alpaca, intraday, saveSettings, proactive, banking };
   const master = new MasterAgent(config, base);

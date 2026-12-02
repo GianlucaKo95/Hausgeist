@@ -12,12 +12,36 @@ const log = logger("mitteilungen");
  * Jede Mitteilung landet auch in einem Gespräch, damit ein Tippen darauf den Inhalt zeigt (und man direkt
  * antworten kann). Pro Person, Agent und Tag ein Gespräch – „Louis · heute“ sammelt alle Hinweise von Louis.
  */
+/** Art einer Mitteilung für Rückmeldungen: „Louis · Zahlung prüfen: Stadtwerke“ → „louis: zahlung prüfen“. */
+export function pushKind(title: string): string {
+  const [head, ...rest] = title.split(" · ");
+  const topic = (rest.join(" · ") || "").split(/[:–-]/)[0].trim().toLowerCase();
+  return `${head.trim().toLowerCase()}${topic ? `: ${topic}` : ""}`.slice(0, 60);
+}
+
+/** Mitteilungen, die immer durchgehen (zeitkritisch oder ausdrücklich bestellt) – ohne Bewerten/Stummschalten. */
+export const isCritical = (title: string) => /banking-app|erinnerung|zeit loszufahren|wecker|freigabe|notbremse/i.test(title);
+
 export class PushInbox {
   private readonly convs: Conversations;
   private readonly file: string;
   private map: Record<string, string>;
+  private recent = new Map<string, number>();
 
-  constructor(dataDir: string) {
+  /** Gleicher Inhalt an dieselbe Person innerhalb von 12 Stunden? Dann nicht noch einmal schicken. */
+  isDuplicate(userId: string, title: string, message: string): boolean {
+    const now = Date.now();
+    for (const [k, t] of this.recent) if (now - t > 12 * 3_600_000) this.recent.delete(k);
+    const sig = `${userId}|${title}|${message.replace(/\s+/g, " ").trim()}`;
+    if (this.recent.has(sig)) return true;
+    this.recent.set(sig, now);
+    try { writeFileSync(join(this.dir, "push-recent.json"), JSON.stringify([...this.recent])); } catch { /* egal */ }
+    return false;
+  }
+
+  constructor(private readonly dir: string) {
+    const dataDir = dir;
+    try { this.recent = new Map(JSON.parse(readFileSync(join(dataDir, "push-recent.json"), "utf8"))); } catch { /* neu */ }
     this.convs = new Conversations(dataDir);
     this.file = join(dataDir, "push-convs.json");
     try { this.map = JSON.parse(readFileSync(this.file, "utf8")); } catch { this.map = {}; }
