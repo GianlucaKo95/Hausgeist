@@ -7,6 +7,27 @@ import { ok, safe, requireAdult, findUser, type ToolContext } from "./context.js
 
 export function shoppingTools(ctx: ToolContext) {
   return [
+    // ── Pakete ─────────────────────────────────────────────────────────────
+    tool("track_parcel", "DHL-/Deutsche-Post-Sendung verfolgen: Sendungsnummer merken und aktuellen Stand abrufen. Der Hausgeist prüft danach selbst regelmäßig und meldet sich nur, wenn etwas zu tun ist (Abholung, Problem); die Zustellung steht im Wrap-up.", {
+      number: z.string().min(8).max(40).describe("Sendungsnummer"),
+      label: z.string().max(80).optional().describe("Was drin ist bzw. Absender, z. B. „Amazon – Winterjacke“"),
+    }, safe(async (a) => {
+      if (!ctx.parcels) throw new Error("Sendungsverfolgung nicht verfügbar");
+      const { parcel, isNew } = ctx.parcels.add(ctx.user.id, a.number, a.label ?? "");
+      if (!ctx.parcels.enabled) return ok({ gemerkt: true, hinweis: "Für die Abfrage bei DHL fehlt noch der DHL-API-Schlüssel (Add-on-Option dhl_api_key, kostenlos auf developer.dhl.com)." });
+      const change = await ctx.parcels.refresh(parcel).catch((e) => ({ text: `Abfrage fehlgeschlagen: ${e instanceof Error ? e.message : e}` }));
+      return ok({ neu: isNew, sendung: parcel.number, was: parcel.label, stand: parcel.last_event ?? parcel.status ?? change?.text ?? "noch keine Daten", voraussichtlich: parcel.estimated ?? undefined, zugestellt: Boolean(parcel.delivered_at) });
+    })),
+
+    tool("list_parcels", "Verfolgte Pakete mit aktuellem Stand.", {}, safe(async () => {
+      if (!ctx.parcels) throw new Error("Sendungsverfolgung nicht verfügbar");
+      return ok(ctx.parcels.of(ctx.user.id).map((p) => ({ id: p.id, sendung: p.number, was: p.label, stand: p.last_event ?? p.status ?? "noch nicht abgefragt", voraussichtlich: p.estimated ?? undefined, zugestellt: Boolean(p.delivered_at) })));
+    })),
+
+    tool("untrack_parcel", "Paket nicht mehr verfolgen.", { id: z.string().min(1).describe("id oder Sendungsnummer") }, safe(async (a) => {
+      return ok(ctx.parcels?.remove(ctx.user.id, a.id) ? "Entfernt" : "Nicht gefunden");
+    })),
+
     // ── Einkaufsliste ──────────────────────────────────────────────────────
     tool("shopping_list", "Einkaufsliste (Lebensmittel & Co. kommen live aus Bring!), optional nur für einen Laden oder eine Bring!-Liste.", {
       store: z.string().optional(),

@@ -22,6 +22,8 @@ export interface IncomingMail {
   pdfs: IncomingPdf[];
   /** Kalendereinladungen (.ics) */
   invites: IncomingPdf[];
+  folder?: string;
+  uid?: number;
 }
 
 type State = Record<string, { uidValidity: string; lastUid: number }>;
@@ -154,8 +156,11 @@ export class CommunicationAgent {
         const invites = parsed.attachments
           .filter((a) => a.contentType === "text/calendar" || a.filename?.toLowerCase().endsWith(".ics"))
           .map((a) => ({ filename: a.filename ?? "einladung.ics", content: a.content }));
-        if (pdfs.length > 0 || invites.length > 0) {
+        // Jede neue ungelesene Mail weitergeben (sofort prüfen); Dokumente/Einladungen verarbeitet die Ablage
+        {
           await this.onMail({
+            folder,
+            uid: msg.uid,
             mailbox: mb.name,
             messageId: parsed.messageId ?? null,
             from: parsed.from?.text ?? "",

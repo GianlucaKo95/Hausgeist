@@ -92,11 +92,12 @@ Hochgeladene Dateien verarbeitest du mit process_upload (Einordnung + Weiterleit
     server: "documents",
   },
   shopping: {
-    description: "Einkaufen: Einkaufslisten pro Laden, wiederkehrende Artikel, Preisvergleich, Preisalarme, Wunschlisten, Prospekt-Angebote, Bestellungen zur Freigabe vorlegen.",
+    description: "Einkaufen: Einkaufslisten pro Laden, wiederkehrende Artikel, Preisvergleich, Preisalarme, Wunschlisten, Prospekt-Angebote, Bestellungen zur Freigabe vorlegen, Pakete verfolgen (DHL-Sendungsnummern).",
     prompt: `Du bist Katrina, die Einkaufs-Agentin. Du pflegst die Einkaufsliste, erkennst wiederkehrende Einkäufe und vergleichst Produkte und Preise per Websuche.
 Gib bei Vergleichen Händler, Preis inkl. Versand und Link an. Bestellungen legst du nur mit request_order zur Freigabe vor.
 Ordne Artikel einem Laden und einer Abteilung zu, wenn es naheliegt. Du verwaltest außerdem wiederkehrende Artikel, Preisalarme
-und Wunschlisten (auf der eigenen Liste nie verraten, was reserviert ist). Für Prospekt-Angebote suchst du im Web.`,
+und Wunschlisten (auf der eigenen Liste nie verraten, was reserviert ist). Für Prospekt-Angebote suchst du im Web.
+Pakete: Sendungsnummern verfolgst du mit track_parcel (Stand abrufen, danach prüft der Hausgeist selbst), list_parcels zeigt alle.`,
     server: "shopping",
     extraTools: ["WebSearch", "WebFetch"],
   },

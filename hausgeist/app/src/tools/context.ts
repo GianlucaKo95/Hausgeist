@@ -1,3 +1,4 @@
+import type { Parcels } from "../core/parcels.js";
 import type { ActionOrigin } from "../core/checks.js";
 import type { BankSync } from "../core/banking-sync.js";
 import type { ProactiveHub } from "../core/proactive.js";
@@ -37,6 +38,8 @@ export interface ToolContext {
   shopping: ShoppingList;
   /** Proaktive Hinweise: Rückmeldungen, Abbestellen, Nachhaken. */
   proactive?: ProactiveHub;
+  /** Sendungsverfolgung (DHL). */
+  parcels?: Parcels;
   /** Kontostände und Umsätze (nur lesend). */
   banking?: BankSync;
   /** Woher der Auftrag kommt: Chat/Wecker (Person selbst) oder Hintergrund-Routine – entscheidet über den Autopilot. */

@@ -16,7 +16,8 @@ const log = logger("mitteilungen");
 interface Item { title: string; text: string; at: number }
 interface Store { [userId: string]: { pending: Item[]; done: { at: number; text: string }[] } }
 
-export const DIGEST_TITLES = /für dich zu tun|wrap-up/i;
+/** Titel, die direkt aufs Handy gehen (nicht noch einmal einsortieren) */
+export const DIGEST_TITLES = /für dich zu tun|wrap-up|wichtige mail|paket abholen|problem mit paket/i;
 
 export class PushDigest {
   private file: string;
@@ -44,6 +45,14 @@ export class PushDigest {
     this.save();
     // kurz sammeln, dann sortieren
     setTimeout(() => void this.sort().catch((e) => log.warn(`Sortieren fehlgeschlagen: ${e instanceof Error ? e.message : e}`)), 2 * 60_000);
+  }
+
+  /** Etwas wurde erledigt – kommt ins abendliche Wrap-up. */
+  addDone(userId: string, text: string): void {
+    const s = this.slot(userId);
+    s.done.push({ at: Date.now(), text: text.slice(0, 300) });
+    s.done = s.done.slice(-60);
+    this.save();
   }
 
   start(): void {

@@ -53,6 +53,7 @@ export class IntakeAgent {
   }
 
   async handleMail(mail: IncomingMail): Promise<void> {
+    if (!mail.pdfs.length && !mail.invites.length) return;
     const owner = await this.mailboxOwner(mail.mailbox);
     for (const pdf of mail.pdfs) {
       try {

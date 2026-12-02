@@ -135,6 +135,10 @@ export const Options = z.object({
   pcs: z.array(PcCfg).default([]),
   energy: Energy.default({}),
   github_token: z.string().default(""),
+  /** DHL-Sendungsverfolgung (kostenloser Schlüssel von developer.dhl.com, API „Shipment Tracking – Unified“) */
+  dhl_api_key: z.string().default(""),
+  /** Jede neue Mail sofort prüfen (statt Mail-Überblick zu festen Zeiten) */
+  mail_instant: z.boolean().default(true),
   serpapi_key: z.string().default(""),
   apns_key_id: z.string().default(""),
   apns_team_id: z.string().default(""),

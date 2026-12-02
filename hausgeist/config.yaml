@@ -44,6 +44,7 @@ options:
   ha_entities: []
   energy: {}
   github_token: ""
+  dhl_api_key: ""
   serpapi_key: ""
   apns_key_id: ""
   apns_team_id: ""
@@ -99,6 +100,7 @@ schema:
     grid_power: str?
     house_power: str?
   github_token: password
+  dhl_api_key: password?
   serpapi_key: password
   apns_key_id: str
   apns_team_id: str

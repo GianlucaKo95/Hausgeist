@@ -194,7 +194,7 @@ export class Routines {
     if (this.config.calendar_insights && this.config.evening_check && now.time >= this.config.evening_check && this.once("abend", now.date)) {
       this.run("kalender", () => this.calendarInsights());
     }
-    if (this.config.mail_triage) {
+    if (this.config.mail_triage && !this.config.mail_instant) {
       // Nur der jüngste fällige Zeitpunkt zählt (nach einem Ausfall nicht alle nachholen)
       const due = [...this.config.mail_check_times].sort().filter((t) => now.time >= t).pop();
       if (due && this.once(`mail-${due}`, now.date)) {

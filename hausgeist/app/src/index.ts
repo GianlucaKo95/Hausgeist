@@ -1,3 +1,5 @@
+import { Parcels } from "./core/parcels.js";
+import { MailWorker } from "./core/mail-worker.js";
 import { PushDigest, DIGEST_TITLES } from "./core/push-digest.js";
 import { syncAvatars } from "./core/avatar-hosting.js";
 import { sender } from "./core/agent-names.js";
@@ -52,11 +54,11 @@ async function main() {
     .catch((e) => log.error("Home Assistant nicht erreichbar", e));
   const apns = new ApnsClient(config);
   const proactive = new ProactiveHub(config.dataDir, () => config.proactive);
+  let digest: PushDigest | null = null;
   if (apns.enabled) {
     enableAppPush(true);
     const inbox = new PushInbox(config.dataDir);
     // Nur aufs Handy, wobei man selbst etwas tun muss; Erledigtes kommt abends als Wrap-up (core/push-digest.ts)
-    let digest: PushDigest | null = null;
     const appSend = async (userId: string, title: string, message: string, acts: { action: string; title: string }[], tag?: string): Promise<boolean> => {
       // Dieselbe Mitteilung nicht immer wieder (12 Std.)
       if (!acts.length && inbox.isDuplicate(userId, title, message)) {
@@ -138,10 +140,31 @@ async function main() {
   const executor = new Executor(payments, ha, documents);
   const finance = new FinanceAgent(ha, executor);
   const intake = new IntakeAgent(config, ha, documents, finance, actions);
-  const communication = new CommunicationAgent(config, (mail) => {
+  // Jede neue Mail sofort prüfen (Harvey + Team); Pakete verfolgen
+  const parcels = new Parcels(config);
+  let masterRef: MasterAgent | undefined;
+  const mailWorker = new MailWorker(config, ha, () => masterRef, () => digest, parcels);
+  const communication = new CommunicationAgent(config, async (mail) => {
     hgEvents.emit("mail", mail);
+    mailWorker.enqueue(mail);
     return intake.handleMail(mail);
   });
+  setInterval(() => {
+    const h = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Berlin", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
+    if (h < 7 || h >= 21) return;
+    void parcels.poll().then(async (changes) => {
+      if (!changes.length) return;
+      const users = await listUsers();
+      for (const c of changes) {
+        const u = users.find((x) => x.id === c.parcel.user_id);
+        if (!u) continue;
+        if (c.kind === "delivered") digest?.addDone(u.id, c.text);
+        else if ((c.kind === "pickup" || c.kind === "problem") && u.notify_service) {
+          await ha.notify(u.notify_service, sender("shopping", c.kind === "pickup" ? "Paket abholen" : "Problem mit Paket"), c.text);
+        }
+      }
+    }).catch(() => undefined);
+  }, 15 * 60_000);
 
   // Master-Agent mit acht Fachagenten (auf Anfrage) und Routinen (zeitgesteuert)
   const bring = new BringClient(config);
@@ -155,8 +178,9 @@ async function main() {
   let settingsRef: SettingsStore | undefined;
   const saveSettings = async (patch: Record<string, unknown>) => { await settingsRef?.update(patch); };
   const banking = new BankSync(config, fints);
-  const base = { config, ha, calendar, paperless, actions, finance, intake, shopping, fritz, pc, positions, tv, alpaca, intraday, saveSettings, proactive, banking };
+  const base = { parcels, config, ha, calendar, paperless, actions, finance, intake, shopping, fritz, pc, positions, tv, alpaca, intraday, saveSettings, proactive, banking };
   const master = new MasterAgent(config, base);
+  masterRef = master;
   const routines = new Routines(config, ha, base, fints);
   routines.intraday = intraday;
   // Fehler der Intraday-Engine sofort melden statt still weiterzulaufen
