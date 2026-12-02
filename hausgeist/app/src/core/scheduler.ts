@@ -794,14 +794,14 @@ Fasse in höchstens 8 kurzen Zeilen zusammen:
 - 📅 Enthält einen Termin (Datum, Anlass)
 Nenne den Ordner, wenn eine wichtige Mail NICHT im Posteingang liegt (z. B. „liegt in Unbekannt/Spam“).
 Braucht eine Mail eine kurze, eindeutige Antwort (Termin bestätigen, Eingang bestätigen, einfache Rückfrage aus der Mail selbst beantworten, freundlich absagen), bereite sie gleich mit request_send_mail als Antwort an den Absender vor – höchstens 3, in ${user.name}s Ton, kurz, ohne Zusagen zu Geld oder Verträgen. Schreib dann in der Zusammenfassung „Antwort vorbereitet – wartet auf deine Freigabe“. Alles Unklare nur auflisten.
-Newsletter und Werbung nur als eine Zeile „x Newsletter/Werbung“. Wenn es nichts Relevantes gibt, antworte genau NICHTS.`,
+Newsletter, Werbung, Rechnungen ohne Handlungsbedarf und reine Infos ganz weglassen. ${user.name} will nur wissen, wo er selbst etwas tun muss. Gibt es nichts, wobei er handeln muss, antworte genau NICHTS.`,
           tools: tools as never,
         });
       }
       const nothing = !summary.trim() || /^NICHTS\b/.test(summary.trim());
       await audit({ agent: "routine", action: "mail-ueberblick-ergebnis", level: 0, user_id: user.id, result: nothing ? "nichts" : "gesendet", detail: { mails: lines.length, probleme: problems.slice(0, 5), text: summary.slice(0, 300) } }).catch(() => undefined);
-      // Keine neuen Mails (und alles lesbar): keine Mitteilung
-      if (!lines.length && !problems.length) continue;
+      // Nur melden, wenn etwas zu tun ist (oder ein Postfach nicht lesbar ist)
+      if (nothing && !problems.length) continue;
       const text = nothing
         ? lines.length ? `Seit ${sinceText} ${lines.length} neue ungelesene Mail${lines.length === 1 ? "" : "s"}, nichts Wichtiges dabei.` : `Seit ${sinceText} keine neuen ungelesenen Mails.`
         : summary.slice(0, 1400);

@@ -97,6 +97,8 @@ export const Options = z.object({
   memory_model: z.string().default("claude-haiku-5-5"),
   /** Günstiges Modell für den Verteiler (Master), einfache Agenten und Routinen. */
   light_model: z.string().default("claude-haiku-5-5"),
+  /** Uhrzeit für das abendliche Wrap-up (was die Agenten erledigt haben) */
+  wrap_up_time: z.string().regex(/^\d{2}:\d{2}$/).default("19:30"),
   supabase_url: z.string().url(),
   supabase_service_key: z.string().min(1, "supabase_service_key fehlt"),
   /** Optional: persönlicher Supabase-Zugangsschlüssel (sbp_…) – erlaubt den automatischen Neustart, wenn die Datenbank-Schnittstelle hängt. */

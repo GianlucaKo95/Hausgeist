@@ -1,3 +1,4 @@
+import { PushDigest, DIGEST_TITLES } from "./core/push-digest.js";
 import { syncAvatars } from "./core/avatar-hosting.js";
 import { sender } from "./core/agent-names.js";
 import { hgEvents } from "./core/events.js";
@@ -54,7 +55,9 @@ async function main() {
   if (apns.enabled) {
     enableAppPush(true);
     const inbox = new PushInbox(config.dataDir);
-    ha.setAppSender(async (userId, title, message, acts, tag) => {
+    // Nur aufs Handy, wobei man selbst etwas tun muss; Erledigtes kommt abends als Wrap-up (core/push-digest.ts)
+    let digest: PushDigest | null = null;
+    const appSend = async (userId: string, title: string, message: string, acts: { action: string; title: string }[], tag?: string): Promise<boolean> => {
       // Dieselbe Mitteilung nicht immer wieder (12 Std.)
       if (!acts.length && inbox.isDuplicate(userId, title, message)) {
         log.info(`Mitteilung „${title}“ an ${userId.slice(0, 8)} übersprungen – gleicher Inhalt schon gesendet`);
@@ -69,6 +72,13 @@ async function main() {
         const id = await inbox.file_(userId, title, message);
         if (id) tag = `conv:${id}`;
       }
+      const realActs = acts.filter((a) => !a.action.startsWith(FEEDBACK_YES) && !a.action.startsWith(FEEDBACK_NO));
+      const direct = realActs.length > 0 || critical || DIGEST_TITLES.test(title) || /wartet auf dich|freigabe/i.test(title);
+      if (!direct && digest) {
+        digest.hold(userId, title, message);
+        log.info(`Mitteilung „${title}“ zurückgehalten – wird einsortiert (zu tun / Wrap-up / nur Verlauf)`);
+        return true;
+      }
       if (muted) { log.info(`Mitteilung „${title}“ stumm (Rückmeldung „nicht nötig“) – nur im Verlauf`); return true; }
       // Jede reine Info-Mitteilung lässt sich bewerten (lange drücken → Hilfreich / Nicht nötig)
       if (!acts.length && !critical) {
@@ -77,7 +87,10 @@ async function main() {
       }
       log.info(`Mitteilung „${title}“ an ${userId.slice(0, 8)}`);
       return apns.notifyUser(userId, title, message, acts, tag);
-    });
+    };
+    digest = new PushDigest(config, (u, t, m) => appSend(u, t, m, []));
+    digest.start();
+    ha.setAppSender(appSend);
     log.info("Push über die Hausgeist-App aktiv");
   }
   const dbWatch = new DbWatch(config, (svc, t, m) => ha.notify(svc, t, m));
