@@ -1,4 +1,5 @@
 import CoreLocation
+import MapKit
 import UIKit
 
 /// Standort für Orts-Erinnerungen und „Jetzt losfahren“ – direkt aus der App, ohne VPN.
@@ -115,8 +116,12 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         lastSent = Date()
         let bg = UIApplication.shared.beginBackgroundTask(withName: "Hausgeist-Standort")
         defer { UIApplication.shared.endBackgroundTask(bg) }
-        try? await APIClient(auth: AuthService()).sendLocation(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude,
-                                                              accuracy: loc.horizontalAccuracy)
+        let api = APIClient(auth: AuthService())
+        guard let trips = try? await api.sendLocation(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude,
+                                                      accuracy: loc.horizontalAccuracy), !trips.isEmpty else { return }
+        // Fahrzeiten mit Apple Karten (aktueller Verkehr) rechnen und zurückschicken
+        let etas = await TravelTimes.compute(trips, from: loc)
+        if !etas.isEmpty { try? await api.sendEtas(etas) }
     }
 
     private func sendZone(_ zone: String, event: String) async {
@@ -124,5 +129,60 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         let bg = UIApplication.shared.beginBackgroundTask(withName: "Hausgeist-Ort")
         defer { UIApplication.shared.endBackgroundTask(bg) }
         try? await APIClient(auth: AuthService()).sendZoneEvent(zone: zone, event: event)
+    }
+}
+
+struct TripTarget: Decodable {
+    let key: String
+    let address: String
+    let lat: Double?
+    let lon: Double?
+}
+
+struct TripEta: Encodable {
+    let key: String
+    let minutes: Double
+    let km: Double
+    let name: String?
+    let lat: Double
+    let lon: Double
+}
+
+/// Fahrzeiten wie in Apple Karten: Ziel per Kartensuche finden, Fahrzeit mit aktuellem Verkehr.
+enum TravelTimes {
+    @MainActor
+    static func compute(_ trips: [TripTarget], from loc: CLLocation) async -> [TripEta] {
+        var out: [TripEta] = []
+        for t in trips.prefix(6) {
+            guard let dest = await destination(for: t, near: loc) else { continue }
+            let req = MKDirections.Request()
+            req.source = MKMapItem(placemark: MKPlacemark(coordinate: loc.coordinate))
+            req.destination = dest
+            req.transportType = .automobile
+            req.departureDate = Date()
+            guard let eta = try? await MKDirections(request: req).calculateETA() else { continue }
+            let c = dest.placemark.coordinate
+            out.append(TripEta(key: t.key, minutes: (eta.expectedTravelTime / 60).rounded(), km: (eta.distance / 100).rounded() / 10,
+                               name: dest.name, lat: c.latitude, lon: c.longitude))
+        }
+        return out
+    }
+
+    /// Ziel finden: Koordinaten aus dem Kalender, sonst Apple-Kartensuche (versteht auch „Delfi, Römerstraße, Moers“).
+    @MainActor
+    private static func destination(for t: TripTarget, near loc: CLLocation) async -> MKMapItem? {
+        if let lat = t.lat, let lon = t.lon {
+            return MKMapItem(placemark: MKPlacemark(coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon)))
+        }
+        let lines = t.address.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        var queries = [lines.joined(separator: ", ")]
+        if lines.count > 1 { queries.append(lines.dropFirst().joined(separator: ", ")) }
+        for q in queries {
+            let req = MKLocalSearch.Request()
+            req.naturalLanguageQuery = q
+            req.region = MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: 150_000, longitudinalMeters: 150_000)
+            if let item = try? await MKLocalSearch(request: req).start().mapItems.first { return item }
+        }
+        return nil
     }
 }

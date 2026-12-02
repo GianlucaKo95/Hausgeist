@@ -110,9 +110,9 @@ export function isOnlineLocation(location: string): boolean {
   return /https?:\/\/|teams|zoom|webex|google meet|meet\.google|online|telefon|anruf|videocall|skype/i.test(location);
 }
 
-/** Wann muss man los? Fahrzeit plus Puffer, bei Auto 15 % Verkehrszuschlag. */
-export function leaveAt(start: Date, travelMin: number, bufferMin: number, mode: "car" | "bike" | "foot"): Date {
-  const travel = mode === "car" ? Math.ceil(travelMin * 1.15) : travelMin;
+/** Wann muss man los? Fahrzeit plus Puffer, bei Auto ohne Verkehrsdaten 15 % Zuschlag. */
+export function leaveAt(start: Date, travelMin: number, bufferMin: number, mode: "car" | "bike" | "foot", withTraffic = false): Date {
+  const travel = mode === "car" && !withTraffic ? Math.ceil(travelMin * 1.15) : travelMin;
   return new Date(start.getTime() - (travel + bufferMin) * 60_000);
 }
 
@@ -184,8 +184,63 @@ export class Positions {
 
   clear(userId: string): void {
     delete this.data[userId];
+    delete this.etas[userId];
+    delete this.wants[userId];
     this.save();
   }
+
+  // ── Fahrzeiten vom iPhone (Apple Karten, mit aktuellem Verkehr) ──────────
+  // Nur im Speicher: Ziele, für die der Hausgeist gern eine Fahrzeit hätte, und die Antworten der App.
+  private wants: Record<string, Record<string, { address: string; lat?: number; lon?: number; until: number }>> = {};
+  private etas: Record<string, Record<string, AppleEta>> = {};
+  /** Stille Mitteilung an die App: „schick Standort und Fahrzeiten“ (wird in index.ts gesetzt). */
+  wake?: (userId: string) => Promise<boolean>;
+
+  /** Ziel vormerken – die App rechnet es beim nächsten Standort-Update mit Apple Karten. */
+  want(userId: string, address: string, geo?: { lat: number; lon: number } | null, ttlMs = 15 * 60_000): void {
+    const m = (this.wants[userId] ??= {});
+    m[etaKey(address)] = { address, lat: geo?.lat, lon: geo?.lon, until: Date.now() + ttlMs };
+  }
+
+  wanted(userId: string): { key: string; address: string; lat?: number; lon?: number }[] {
+    const m = this.wants[userId] ?? {};
+    for (const [k, v] of Object.entries(m)) if (v.until < Date.now()) delete m[k];
+    return Object.entries(m).slice(0, 8).map(([key, v]) => ({ key, address: v.address, lat: v.lat, lon: v.lon }));
+  }
+
+  setEtas(userId: string, list: { key: string; minutes: number; km?: number; name?: string; lat?: number; lon?: number }[]): void {
+    const m = (this.etas[userId] ??= {});
+    for (const e of list) {
+      if (typeof e.key !== "string" || !Number.isFinite(e.minutes) || e.minutes < 0 || e.minutes > 24 * 60) continue;
+      m[e.key] = { minutes: Math.round(e.minutes), km: e.km, name: e.name, lat: e.lat, lon: e.lon, at: Date.now() };
+    }
+  }
+
+  eta(userId: string, address: string, maxAgeMs = 15 * 60_000): AppleEta | undefined {
+    const e = this.etas[userId]?.[etaKey(address)];
+    return e && Date.now() - e.at <= maxAgeMs ? e : undefined;
+  }
+
+  /** Fahrzeit vom iPhone holen: vormerken, App wecken und kurz warten. */
+  async askPhone(userId: string, address: string, geo?: { lat: number; lon: number } | null, waitMs = 25_000): Promise<AppleEta | undefined> {
+    const fresh = this.eta(userId, address, 10 * 60_000);
+    if (fresh) return fresh;
+    this.want(userId, address, geo, 5 * 60_000);
+    if (!this.wake || !(await this.wake(userId).catch(() => false))) return undefined;
+    const until = Date.now() + waitMs;
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const e = this.eta(userId, address, 60_000);
+      if (e) return e;
+    }
+    return undefined;
+  }
+}
+
+export interface AppleEta { minutes: number; km?: number; name?: string; lat?: number; lon?: number; at: number }
+
+export function etaKey(address: string): string {
+  return address.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
 /**

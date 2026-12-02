@@ -307,7 +307,14 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
         if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return json(res, 400, { error: "Ungültige Position" });
         const zone = zoneAt({ lat, lon }, places(await ha.states().catch(() => [])));
         it.positions.update(user.id, { lat, lon, accuracy: Number(b.accuracy) || undefined }, zone);
-        return json(res, 200, { ok: true, zone });
+        // Ziele, für die die App mit Apple Karten die Fahrzeit rechnen soll
+        return json(res, 200, { ok: true, zone, trips: it.positions.wanted(user.id) });
+      }
+      if (req.method === "POST" && path.endsWith("/api/location/etas")) {
+        const b = await readBody(req);
+        if (!Array.isArray(b.etas)) return json(res, 400, { error: "etas fehlt" });
+        it.positions.setEtas(user.id, b.etas.slice(0, 10));
+        return json(res, 200, { ok: true });
       }
       if (req.method === "POST" && path.endsWith("/api/location/zone")) {
         const b = await readBody(req);

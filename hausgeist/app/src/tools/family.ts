@@ -27,7 +27,7 @@ export function familyTools(ctx: ToolContext) {
   const travel = new Travel(ctx.config.dataDir ?? "/data");
 
   return [
-    tool("travel_time", "Fahrzeit und Strecke zu einem Ziel berechnen (OpenStreetMap, ohne Stau) – vom aktuellen Standort der Person oder von einer Startadresse. Mit arrive_by sagt es, wann man losfahren muss.", {
+    tool("travel_time", "Fahrzeit und Strecke zu einem Ziel berechnen – vom aktuellen Standort per iPhone mit Apple Karten (inkl. Verkehr), sonst OpenStreetMap ohne Stau – der Person oder von einer Startadresse. Mit arrive_by sagt es, wann man losfahren muss.", {
       destination: z.string().describe("Adresse oder Ort, z. B. „Königstraße 1, Duisburg“ oder „Zoo Duisburg“"),
       from: z.string().optional().describe("Startadresse; leer = aktueller Standort, sonst Zuhause"),
       mode: z.enum(["car", "bike", "foot"]).optional().describe("Standard: Einstellung des Haushalts"),
@@ -51,6 +51,23 @@ export function familyTools(ctx: ToolContext) {
         if (!start) return ok("Kein Standort bekannt – bitte eine Startadresse nennen oder in der App den Standort freigeben.");
       }
       if (isOnlineLocation(a.destination)) return ok("Das ist ein Online-Termin – keine Fahrt nötig.");
+      // Vom eigenen Standort: zuerst das iPhone fragen (Apple Karten, mit aktuellem Verkehr)
+      const mode0 = a.mode ?? ctx.config.travel_mode;
+      if (!a.from && mode0 !== "bike") {
+        const apple = await ctx.positions.askPhone(ctx.user.id, a.destination);
+        if (apple) {
+          const out: Record<string, unknown> = {
+            von: "aktueller Standort (iPhone)", nach: a.destination, ziel_laut_apple: apple.name, minuten: apple.minutes, km: apple.km,
+            verkehrsmittel: mode0 === "foot" ? "zu Fuß" : "Auto", quelle: "Apple Karten, inkl. aktuellem Verkehr",
+          };
+          if (a.arrive_by) {
+            const at = leaveAt(parseBerlin(a.arrive_by), apple.minutes, ctx.config.departure_buffer_min, mode0, true);
+            out.losfahren_um = berlinText(at);
+            out.puffer_min = ctx.config.departure_buffer_min;
+          }
+          return ok(out);
+        }
+      }
       const dest = await travel.geocode(a.destination);
       if (!dest) return ok(`Ziel „${a.destination}“ nicht gefunden – bitte mit Straße und Ort.`);
       const mode = a.mode ?? ctx.config.travel_mode;
@@ -59,7 +76,7 @@ export function familyTools(ctx: ToolContext) {
       const out: Record<string, unknown> = {
         von: startText, nach: a.destination, minuten: r.minutes, km: r.km,
         verkehrsmittel: { car: "Auto", bike: "Fahrrad", foot: "zu Fuß" }[mode],
-        hinweis: mode === "car" ? "ohne aktuellen Verkehr; zur Rushhour eher 15–30 % mehr" : undefined,
+        hinweis: mode === "car" ? "Schätzung über OpenStreetMap (iPhone nicht erreichbar), ohne aktuellen Verkehr; zur Rushhour eher 15–30 % mehr" : undefined,
       };
       if (a.arrive_by) {
         const at = leaveAt(parseBerlin(a.arrive_by), r.minutes, ctx.config.departure_buffer_min, mode);

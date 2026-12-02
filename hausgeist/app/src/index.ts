@@ -132,6 +132,7 @@ async function main() {
   const bring = new BringClient(config);
   const shopping = new ShoppingList(config, ha, bring);
   const positions = new Positions(config.dataDir);
+  positions.wake = (uid) => apns.requestLocation(uid);
   const alpaca = new AlpacaPaper(() => config.alpaca);
   const intraday = new IntradayEngine(alpaca);
   const tv = new TvHub(config.dataDir);

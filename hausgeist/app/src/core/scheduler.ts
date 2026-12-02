@@ -528,27 +528,34 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
       const where = whereIs(u, this.base.positions, states, 20 * 60_000);
       // Steht in den nächsten 2½ Stunden ein Termin an und ist die Position nicht frisch:
       // App per stiller Mitteilung um den aktuellen Standort bitten (höchstens alle 10 Minuten).
-      const soon = mine.some((e) => new Date(e.start).getTime() - now.getTime() < 150 * 60_000);
-      if (soon && !where?.exact && this.apns && Date.now() - (this.lastLocationWake[u.id] ?? 0) > 10 * 60_000) {
+      // Ziele vormerken: die App rechnet sie mit Apple Karten (aktueller Verkehr, echter Standort)
+      for (const e of mine) this.base.positions.want(u.id, e.location!, e.geo ?? null);
+      const soonEvents = mine.filter((e) => new Date(e.start).getTime() - now.getTime() < 150 * 60_000);
+      const needPhone = soonEvents.some((e) => !this.base.positions.eta(u.id, e.location!, 12 * 60_000));
+      if (soonEvents.length && (!where?.exact || needPhone) && this.apns && Date.now() - (this.lastLocationWake[u.id] ?? 0) > 10 * 60_000) {
         this.lastLocationWake[u.id] = Date.now();
         void this.apns.requestLocation(u.id).catch(() => false);
       }
       const pos = where?.pos;
-      if (!pos) { log.debug(`Losfahren: kein aktueller Standort für ${u.name}`); continue; }
       for (const e of mine) {
         const key = `${u.id}|${e.uid ?? `${e.calendar}|${e.title}`}|${e.start}`;
         if (sent[key]) continue;
-        let dest = e.geo ?? null;
-        if (!dest) {
-          try { dest = await this.travel.geocode(e.location!); } catch (err) { log.warn(`Losfahren: ${err instanceof Error ? err.message : err}`); continue; }
+        // Bevorzugt: Fahrzeit vom iPhone (Apple Karten mit Verkehr, vom echten Standort)
+        const apple = mode !== "bike" ? this.base.positions.eta(u.id, e.location!, 15 * 60_000) : undefined;
+        let min: number | null = apple?.minutes ?? null;
+        if (!apple) {
+          if (!pos) { log.debug(`Losfahren: kein aktueller Standort für ${u.name}`); continue; }
+          let dest = e.geo ?? null;
+          if (!dest) {
+            try { dest = await this.travel.geocode(e.location!); } catch (err) { log.warn(`Losfahren: ${err instanceof Error ? err.message : err}`); continue; }
+          }
+          if (!dest) { log.info(`Losfahren: Ort „${e.location!.split("\n")[0]}“ nicht gefunden`); sent[key] = Date.now(); continue; }
+          if (distanceM(pos, dest) < 400) continue; // schon da
+          try { min = await this.travel.minutes(pos, dest, mode); } catch (err) { log.warn(`Losfahren: ${err instanceof Error ? err.message : err}`); continue; }
         }
-        if (!dest) { log.info(`Losfahren: Ort „${e.location!.split("\n")[0]}“ nicht gefunden`); sent[key] = Date.now(); continue; }
-        if (distanceM(pos, dest) < 400) continue; // schon da
-        let min: number | null = null;
-        try { min = await this.travel.minutes(pos, dest, mode); } catch (err) { log.warn(`Losfahren: ${err instanceof Error ? err.message : err}`); continue; }
         if (min === null || min < 4) continue;
         const start = new Date(e.start);
-        const at = leaveAt(start, min, this.config.departure_buffer_min, mode);
+        const at = leaveAt(start, min, this.config.departure_buffer_min, mode, Boolean(apple));
         // Kurz vor dem Losfahr-Zeitpunkt melden (Prüfung läuft alle 5 Minuten)
         if (now.getTime() < at.getTime() - 5 * 60_000) continue;
         // Weit drüber: offenbar schon unterwegs oder bewusst später – nicht mehr stören
@@ -557,7 +564,7 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
         const leave = at.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" });
         const how = { car: "Fahrt", bike: "mit dem Rad", foot: "zu Fuß" }[mode];
         const place = e.location!.split("\n")[0];
-        const from = where!.exact ? "von deinem Standort" : normZone(where!.zone) === "home" ? "von zuhause" : `von ${where!.zone}`;
+        const from = apple ? "von deinem Standort (Apple Karten, mit Verkehr)" : where!.exact ? "von deinem Standort" : normZone(where!.zone) === "home" ? "von zuhause" : `von ${where!.zone}`;
         const body = now > at
           ? `${e.title} um ${time} (${place}). ${min} Min. ${how} ${from} – eigentlich wärst du um ${leave} losgefahren, also jetzt direkt los.`
           : `${e.title} um ${time} (${place}). ${min} Min. ${how} ${from} plus ${this.config.departure_buffer_min} Min. Puffer – los um ${leave}.`;

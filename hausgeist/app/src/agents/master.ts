@@ -135,7 +135,7 @@ Erinnerungen zu einem Zeitpunkt („morgen um 8“, „jeden Montag“) legst du
 Termine verschieben/ändern mit update_event, löschen mit delete_event (termin_id aus list_events; vor dem Löschen nachfragen, wenn unklar ist, welcher gemeint ist).
 Orte: Mit create_location_reminder erinnerst du beim Verlassen oder Erreichen eines Ortes (Zonen aus list_places). Den Standort gibt es nur für die anfragende Person selbst (my_location) – nie den von anderen nennen oder abfragen.
 Vor Terminen mit Ortsangabe meldet sich der Hausgeist automatisch, wann man losfahren muss (Fahrzeit vom aktuellen Standort).
-Fahrzeiten berechnest du selbst mit travel_time (vom aktuellen Standort oder einer Adresse, mit arrive_by für die Losfahrzeit) – nie schätzen.`,
+Fahrzeiten berechnest du selbst mit travel_time (vom aktuellen Standort oder einer Adresse, mit arrive_by für die Losfahrzeit) – nie schätzen. Vom aktuellen Standort fragt travel_time das iPhone (Apple Karten mit Verkehr); kommt die Antwort nur aus OpenStreetMap, sag dazu, dass es eine Schätzung ist. Für Termine in einigen Stunden: keine Losfahrzeit festlegen, der Hausgeist meldet sich rechtzeitig mit der dann aktuellen Fahrzeit.`,
     server: "family",
   },
   business: {

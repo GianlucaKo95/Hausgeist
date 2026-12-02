@@ -148,10 +148,19 @@ struct APIClient {
         return r.places
     }
 
-    func sendLocation(lat: Double, lon: Double, accuracy: Double) async throws {
+    /// Standort schicken; Antwort: Ziele, für die der Hausgeist eine Fahrzeit (Apple Karten) möchte.
+    @discardableResult
+    func sendLocation(lat: Double, lon: Double, accuracy: Double) async throws -> [TripTarget] {
         struct B: Encodable { let lat: Double; let lon: Double; let accuracy: Double }
+        struct R: Decodable { let ok: Bool; let trips: [TripTarget]? }
+        let r: R = try await request("api/location", method: "POST", body: B(lat: lat, lon: lon, accuracy: accuracy))
+        return r.trips ?? []
+    }
+
+    func sendEtas(_ etas: [TripEta]) async throws {
+        struct B: Encodable { let etas: [TripEta] }
         struct R: Decodable { let ok: Bool }
-        let _: R = try await request("api/location", method: "POST", body: B(lat: lat, lon: lon, accuracy: accuracy))
+        let _: R = try await request("api/location/etas", method: "POST", body: B(etas: etas))
     }
 
     func sendZoneEvent(zone: String, event: String) async throws {
