@@ -482,7 +482,7 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
         return json(res, 404, { error: "Unbekannt" });
       }
 
-      if (await handleAdmin(req, res, path, user, { config, settings, ha, fints, fritz: it.fritz, pc: it.pc, bring: it.bring, banking: it.banking, json, readBody: (r) => readBody(r) })) return;
+      if (await handleAdmin(req, res, path, user, { config, settings, ha, fints, fritz: it.fritz, pc: it.pc, bring: it.bring, banking: it.banking, calendar: it.calendar, json, readBody: (r) => readBody(r) })) return;
 
       json(res, 404, { error: "Nicht gefunden" });
     } catch (e) {

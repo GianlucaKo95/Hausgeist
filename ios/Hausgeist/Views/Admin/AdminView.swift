@@ -24,9 +24,12 @@ struct AdminSection: View {
                 } else {
                     NavigationLink { AccountsView(me: me) } label: { Label("Meine Konten", systemImage: "eurosign.bank.building") }
                 }
-                NavigationLink { MyICloudView() } label: { Label("Mein iCloud-Kalender", systemImage: "calendar.badge.person.crop") }
+                // Der Admin verbindet seinen iCloud-Zugang oben unter „Kalender“
+                if me.role != "admin" {
+                    NavigationLink { MyICloudView() } label: { Label("Mein iCloud-Kalender", systemImage: "calendar.badge.clock") }
+                }
             } header: {
-                Text(me.role == "admin" ? "Post, Geld und Kalender" : "Meine Post, Konten und Kalender")
+                Text(me.role == "admin" ? "Post und Geld" : "Meine Post, Konten und Kalender")
             } footer: {
                 if me.role != "admin" {
                     Text("Eigene Konten und dein iCloud-Kalender sind nur für dich sichtbar.")

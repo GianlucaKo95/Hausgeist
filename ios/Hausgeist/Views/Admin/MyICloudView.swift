@@ -8,6 +8,7 @@ struct MyICloudView: View {
     @State private var passwordSet = false
     @State private var prefix: String?
     @State private var calendars: [String] = []
+    @State private var shared: [String] = []
     @State private var loading = true
     @State private var busy = false
     @State private var error: String?
@@ -50,6 +51,18 @@ struct MyICloudView: View {
                 }
             }
 
+            if !shared.isEmpty {
+                Section {
+                    ForEach(shared, id: \.self) { name in
+                        Label(name, systemImage: "person.2").foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Schon gemeinsam")
+                } footer: {
+                    Text("Diese Kalender teilt ihr bereits über den Haushalts-Zugang – der Hausgeist zeigt sie dort einmal für alle und blendet sie hier aus, damit nichts doppelt erscheint.")
+                }
+            }
+
             if passwordSet {
                 Section {
                     Button("iCloud-Zugang entfernen", role: .destructive) { confirmRemove = true }
@@ -75,6 +88,7 @@ struct MyICloudView: View {
             passwordSet = r.password_set
             prefix = r.prefix
             calendars = r.calendars
+            shared = r.shared ?? []
             error = nil
         } catch { self.error = error.localizedDescription }
     }
@@ -93,7 +107,7 @@ struct MyICloudView: View {
     private func remove() async {
         do {
             try await APIClient(auth: auth).deleteMyICloud()
-            user = ""; password = ""; passwordSet = false; calendars = []; prefix = nil
+            user = ""; password = ""; passwordSet = false; calendars = []; shared = []; prefix = nil
             error = nil
         } catch { self.error = error.localizedDescription }
     }

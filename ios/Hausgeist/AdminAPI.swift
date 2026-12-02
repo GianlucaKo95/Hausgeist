@@ -172,6 +172,8 @@ struct MyICloud: Decodable {
     let password_set: Bool
     let prefix: String?
     let calendars: [String]
+    /// Geteilte Kalender, die schon über den Haushalts-Zugang kommen (ausgeblendet)
+    var shared: [String]? = nil
 }
 
 /// Eintrag aus dem Institutsverzeichnis (jede deutsche Bank mit FinTS).

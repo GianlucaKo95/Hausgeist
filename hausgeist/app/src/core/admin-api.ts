@@ -1,3 +1,4 @@
+import type { CalendarHub } from "../adapters/calendar.js";
 import { listFolders, type FolderInfo } from "../adapters/mail.js";
 import { mailFoldersFor, skipFolder } from "./mail-folders.js";
 import { sender } from "./agent-names.js";
@@ -37,6 +38,7 @@ export interface AdminDeps {
   pc: WindowsPc;
   bring: BringClient;
   banking?: BankSync;
+  calendar?: CalendarHub;
   json: Json;
   readBody: ReadBody;
 }
@@ -472,11 +474,19 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       requireAdult(user);
       const mine = config.icloud_personal.find((p) => p.user_id === user.id);
       let calendars: string[] = [];
+      let shared: string[] = [];
       if (mine) {
-        try { calendars = await new AppleCalendar({ ...config, icloud_user: mine.user, icloud_app_password: mine.app_password }).listCalendars(); }
-        catch { /* Anzeige ohne Liste */ }
+        try {
+          const all = await new AppleCalendar({ ...config, icloud_user: mine.user, icloud_app_password: mine.app_password }).listCalendars();
+          const pre = `${mine.name}: `;
+          const visible = d.calendar
+            ? (await d.calendar.apple.calendars(user.id)).filter((c) => c.private_to === user.id).map((c) => c.name.slice(pre.length))
+            : all;
+          calendars = all.filter((n) => visible.includes(n));
+          shared = all.filter((n) => !visible.includes(n));
+        } catch { /* Anzeige ohne Liste */ }
       }
-      json(res, 200, { user: mine?.user ?? "", password_set: Boolean(mine?.app_password), prefix: mine ? `${mine.name}: ` : null, calendars });
+      json(res, 200, { user: mine?.user ?? "", password_set: Boolean(mine?.app_password), prefix: mine ? `${mine.name}: ` : null, calendars, shared });
       return true;
     }
     if (route === "me/icloud" && method === "PUT") {

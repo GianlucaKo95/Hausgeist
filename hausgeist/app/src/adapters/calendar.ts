@@ -340,7 +340,39 @@ export class AppleAccounts {
 
   get enabled(): boolean { return this.main.enabled || this.list().length > 0; }
 
-  reset(): void { this.main.reset(); this.personal.clear(); }
+  reset(): void { this.main.reset(); this.personal.clear(); this.hidden.clear(); }
+
+  /** Pro Person: Kalender, die schon über den Haushalts-Zugang da sind (geteilte iCloud-Kalender) – ausblenden. */
+  private hidden = new Map<string, { at: number; names: Set<string> }>();
+
+  private async hiddenFor(x: { cal: AppleCalendar; p: PersonalIcloud }): Promise<Set<string>> {
+    const c = this.hidden.get(x.p.user_id);
+    if (c && Date.now() - c.at < 30 * 60_000) return c.names;
+    const names = new Set<string>();
+    if (this.main.enabled) {
+      try {
+        const from = new Date(Date.now() - 86_400_000).toISOString(), to = new Date(Date.now() + 60 * 86_400_000).toISOString();
+        const mainEvents = await this.main.events(from, to);
+        const mainNames = new Set((await this.main.listCalendars()).map((n) => n.toLowerCase()));
+        const byCal = new Map<string, Set<string>>();
+        for (const e of mainEvents) if (e.uid) (byCal.get(e.calendar) ?? byCal.set(e.calendar, new Set()).get(e.calendar)!).add(e.uid);
+        for (const n of await x.cal.listCalendars()) {
+          const uids = new Set((await x.cal.events(from, to, [n])).map((e) => e.uid).filter(Boolean) as string[]);
+          if (!uids.size) {
+            // Leer: gleicher Name wie ein Haushalts-Kalender → derselbe geteilte Kalender
+            if (mainNames.has(n.toLowerCase())) names.add(n);
+            continue;
+          }
+          for (const set of byCal.values()) {
+            const shared = [...uids].filter((u) => set.has(u)).length;
+            if (shared / uids.size >= 0.7) { names.add(n); break; }
+          }
+        }
+      } catch { /* im Zweifel nichts ausblenden */ }
+    }
+    this.hidden.set(x.p.user_id, { at: Date.now(), names });
+    return names;
+  }
 
   private static prefix = (p: PersonalIcloud) => `${p.name}: `;
 
@@ -368,7 +400,8 @@ export class AppleAccounts {
     for (const x of this.list()) {
       if (viewer !== undefined && viewer !== x.p.user_id) continue;
       try {
-        for (const n of await x.cal.listCalendars()) out.push({ name: AppleAccounts.prefix(x.p) + n, private_to: x.p.user_id });
+        const skip = await this.hiddenFor(x);
+        for (const n of await x.cal.listCalendars()) if (!skip.has(n)) out.push({ name: AppleAccounts.prefix(x.p) + n, private_to: x.p.user_id });
       } catch { /* einzelner Zugang gestört – die anderen weiter anzeigen */ }
     }
     return out;
@@ -392,7 +425,11 @@ export class AppleAccounts {
       const mine = names?.filter((n) => n.toLowerCase().startsWith(pre.toLowerCase())).map((n) => n.slice(pre.length));
       if (names?.length && !mine?.length) continue;
       try {
-        const evs = await x.cal.events(fromIso, toIso, mine?.length ? mine : undefined);
+        // Geteilte Kalender, die schon über den Haushalts-Zugang kommen, nicht doppelt
+        const skip = await this.hiddenFor(x);
+        const wanted = (mine?.length ? mine : await x.cal.listCalendars()).filter((n) => !skip.has(n));
+        if (!wanted.length) continue;
+        const evs = await x.cal.events(fromIso, toIso, wanted);
         all.push(...evs.map((e) => ({ ...e, calendar: pre + e.calendar, private_to: x.p.user_id, ref: e.ref ? `p:${x.p.user_id}|${e.ref}` : undefined })));
       } catch (e) {
         errors.push(`${x.p.name}: ${e instanceof Error ? e.message : e}`);
