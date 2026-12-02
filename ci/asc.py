@@ -228,7 +228,23 @@ def certs(drop_expiring=None):
             api("DELETE", f"/v1/certificates/{c['id']}")
             print("  -> gelöscht")
 
+def capability(bundle_identifier, cap_type):
+    """Fähigkeit an der App-ID einschalten (falls noch nicht da). Fehler nur melden, nicht abbrechen."""
+    ids = api("GET", f"/v1/bundleIds?filter[identifier]={bundle_identifier}&limit=50")["data"]
+    bundle = next((b for b in ids if b["attributes"]["identifier"] == bundle_identifier), None)
+    if not bundle: print("App-ID nicht gefunden:", bundle_identifier); return False
+    full = api("GET", f"/v1/bundleIds/{bundle['id']}?include=bundleIdCapabilities")
+    if any(x.get("attributes", {}).get("capabilityType") == cap_type for x in full.get("included", [])):
+        print(f"{bundle_identifier}: {cap_type} schon aktiv"); return True
+    try:
+        api("POST", "/v1/bundleIdCapabilities", {"data": {"type": "bundleIdCapabilities", "attributes": {"capabilityType": cap_type},
+            "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bundle["id"]}}}}})
+        print(f"{bundle_identifier}: {cap_type} eingeschaltet"); return True
+    except SystemExit:
+        print(f"{bundle_identifier}: {cap_type} konnte nicht eingeschaltet werden"); return False
+
 if __name__ == "__main__":
+    if sys.argv[1] == "capability": raise SystemExit(0 if capability(sys.argv[2], sys.argv[3]) else 44)
     cmd = sys.argv[1]
     if cmd == "certs": certs(sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None); raise SystemExit
     if cmd == "purge": purge(); raise SystemExit
