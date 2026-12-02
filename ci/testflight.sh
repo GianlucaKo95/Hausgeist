@@ -72,6 +72,15 @@ for d in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Devel
   cp "$WORK/$NOTIFY_ID.mobileprovision" "$d/$NOTIFY_UUID.mobileprovision"
 done
 
+# Mitteilungen mit Agentenbild brauchen „Communication Notifications“ an der App-ID (nur im Developer-Portal
+# einschaltbar, nicht per API). Fehlt die Fähigkeit im Profil, ohne sie bauen – die Mitteilungen sehen dann aus wie bisher.
+if security cms -D -i "$WORK/profile.mobileprovision" 2>/dev/null | grep -q "usernotifications.communication"; then
+  echo "Communication Notifications: im Profil enthalten"
+else
+  echo "::warning::Communication Notifications fehlt an der App-ID de.hausgeist.koeven – Mitteilungen ohne Agentenbild"
+  sed -i '' '/com.apple.developer.usernotifications.communication: true/d' project.yml
+fi
+
 python3 - "$PROFILE_NAME" "$WIDGET_PROFILE" "$NOTIFY_PROFILE" <<'PY'
 import sys
 s = open("project.yml").read()
