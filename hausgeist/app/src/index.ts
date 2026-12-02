@@ -67,18 +67,19 @@ async function main() {
       const critical = isCritical(title);
       // Hat die Person diese Art zweimal „Nicht nötig“ genannt (und nie „Hilfreich“), nur noch im Verlauf ablegen
       const muted = !acts.length && !critical && proactive.suppressed(userId, kind);
+      const realActs = acts.filter((a) => !a.action.startsWith(FEEDBACK_YES) && !a.action.startsWith(FEEDBACK_NO));
+      const direct = realActs.length > 0 || critical || DIGEST_TITLES.test(title) || /wartet auf dich|freigabe/i.test(title);
+      if (!direct && digest) {
+        digest.hold(userId, title, message);
+        log.info(`Mitteilung „${title}“ zurückgehalten – wird einsortiert (zu tun / Wrap-up / verworfen)`);
+        return true;
+      }
       // Ohne eigenes Gespräch: Mitteilung im Verlauf ablegen, damit ein Tippen sie öffnet
       if (!tag?.startsWith("conv:")) {
         const id = await inbox.file_(userId, title, message);
         if (id) tag = `conv:${id}`;
       }
-      const realActs = acts.filter((a) => !a.action.startsWith(FEEDBACK_YES) && !a.action.startsWith(FEEDBACK_NO));
-      const direct = realActs.length > 0 || critical || DIGEST_TITLES.test(title) || /wartet auf dich|freigabe/i.test(title);
-      if (!direct && digest) {
-        digest.hold(userId, title, message);
-        log.info(`Mitteilung „${title}“ zurückgehalten – wird einsortiert (zu tun / Wrap-up / nur Verlauf)`);
-        return true;
-      }
+
       if (muted) { log.info(`Mitteilung „${title}“ stumm (Rückmeldung „nicht nötig“) – nur im Verlauf`); return true; }
       // Jede reine Info-Mitteilung lässt sich bewerten (lange drücken → Hilfreich / Nicht nötig)
       if (!acts.length && !critical) {

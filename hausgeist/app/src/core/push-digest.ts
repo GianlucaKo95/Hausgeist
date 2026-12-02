@@ -11,7 +11,7 @@ const log = logger("mitteilungen");
 /**
  * Mitteilungs-Regel (Wunsch des Nutzers): Aufs Handy kommt nur, wobei man selbst etwas tun muss,
  * weil die Agenten es nicht können oder nicht dürfen. Was erledigt wurde, kommt gesammelt als Wrap-up
- * am Abend – und nur, wenn etwas erledigt wurde. Reine Infos werden nur im Verlauf abgelegt.
+ * am Abend – und nur, wenn etwas erledigt wurde. Reine Infos werden verworfen – auch nicht im Verlauf.
  */
 interface Item { title: string; text: string; at: number }
 interface Store { [userId: string]: { pending: Item[]; done: { at: number; text: string }[] } }
@@ -76,7 +76,7 @@ export class PushDigest {
           const msg = todo.length === 1 ? todo[0] : todo.map((t) => `• ${t}`).join("\n");
           await this.send(userId, sender("koordinator", "Für dich zu tun"), msg.slice(0, 1400));
         }
-        log.info(`Mitteilungen sortiert: ${items.length} → ${todo.length} zu tun, ${done.length} erledigt, Rest nur im Verlauf`);
+        log.info(`Mitteilungen sortiert: ${items.length} → ${todo.length} zu tun, ${done.length} erledigt, Rest verworfen`);
       }
     } finally { this.running = false; }
   }
