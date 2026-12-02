@@ -9,6 +9,7 @@ struct AdminSection: View {
             if me.role == "admin" {
                 Section("Haushalt") {
                     NavigationLink { PeopleView() } label: { HGIconLabel(title: "Personen", symbol: "person.2", color: Persona.harvey.color) }
+                    NavigationLink { TeamView(isAdmin: true) } label: { HGIconLabel(title: "Agenten-Team", symbol: "person.3.fill", color: Persona.key("research").color) }
                     NavigationLink { CalendarsAdminView() } label: { HGIconLabel(title: "Kalender", symbol: "calendar", color: Persona.key("family").color) }
                     NavigationLink { BringView() } label: { HGIconLabel(title: "Einkaufslisten", symbol: "cart", color: Persona.key("shopping").color) }
                     NavigationLink { RoutinesView() } label: { HGIconLabel(title: "Routinen und Ablage", symbol: "clock.arrow.circlepath", color: Persona.harvey.color) }

@@ -1,4 +1,6 @@
-import { sender, displayCategory } from "./agent-names.js";
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { sender, displayCategory, AGENT_PERSONAS } from "./agent-names.js";
 import type { BankSync } from "./banking-sync.js";
 import type { ProactiveHub } from "./proactive.js";
 import type { CalendarHub } from "../adapters/calendar.js";
@@ -31,6 +33,18 @@ const log = logger("server");
 function json(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(body));
+}
+
+/** Welche Agenten ein Bild haben (mit Änderungszeit als Version, damit die App neu lädt). */
+function teamAvatars(dataDir: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  try {
+    for (const f of readdirSync(join(dataDir, "avatars"))) {
+      const m = f.match(/^([a-z]+)\.jpg$/);
+      if (m) out[m[1]] = Math.round(statSync(join(dataDir, "avatars", f)).mtimeMs);
+    }
+  } catch { /* noch keine */ }
+  return out;
 }
 
 async function readBody(req: IncomingMessage, limit = 64_000): Promise<Record<string, unknown>> {
@@ -180,6 +194,31 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
       if (!user) return json(res, 401, { error: "Nicht angemeldet oder nicht als Haushaltsmitglied eingetragen." });
 
       if (req.method === "GET" && path.endsWith("/api/me")) return json(res, 200, { id: user.id, name: user.name, role: user.role });
+
+      // ── Bilder des Agenten-Teams (auf dem Pi unter /data/avatars) ─────────
+      if (req.method === "GET" && path.endsWith("/api/team")) {
+        return json(res, 200, { avatars: teamAvatars(config.dataDir) });
+      }
+      const avatarMatch = path.match(/\/api\/team\/([a-z]{2,20})\/avatar$/);
+      if (avatarMatch && Object.hasOwn(AGENT_PERSONAS, avatarMatch[1])) {
+        const file = join(config.dataDir, "avatars", `${avatarMatch[1]}.jpg`);
+        if (req.method === "GET") {
+          if (!existsSync(file)) return json(res, 404, { error: "Kein Bild" });
+          res.writeHead(200, { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=86400" });
+          return res.end(readFileSync(file));
+        }
+        if (req.method === "PUT" || req.method === "DELETE") {
+          if (user.role !== "admin") return json(res, 403, { error: "Nur der Admin kann Bilder des Teams ändern." });
+          if (req.method === "DELETE") { try { unlinkSync(file); } catch { /* war keins */ } return json(res, 200, { ok: true }); }
+          const b = await readBody(req, 1_200_000);
+          const data = Buffer.from(String(b.jpeg_base64 ?? ""), "base64");
+          // Nur echte JPEGs (FF D8 FF) bis 800 KB
+          if (data.length < 200 || data.length > 800_000 || data[0] !== 0xff || data[1] !== 0xd8 || data[2] !== 0xff) return json(res, 400, { error: "Bitte ein JPEG bis 800 KB schicken." });
+          mkdirSync(join(config.dataDir, "avatars"), { recursive: true });
+          writeFileSync(file, data);
+          return json(res, 200, { ok: true, version: Date.now() });
+        }
+      }
 
       if (req.method === "POST" && path.endsWith("/api/reset")) {
         master.resetSession(user.id);

@@ -172,19 +172,30 @@ struct Persona: Hashable, Identifiable {
     }
 }
 
-/// Gesicht eines Agenten: Anfangsbuchstabe auf getöntem Kreis.
+/// Gesicht eines Agenten: eigenes Bild (falls hinterlegt), sonst Anfangsbuchstabe auf getöntem Kreis.
 struct AgentAvatar: View {
     let persona: Persona
     var size: CGFloat = 32
 
     var body: some View {
-        Text(String(persona.name.prefix(1)))
-            .font(.system(size: size * 0.44, weight: .semibold, design: .rounded))
-            .foregroundStyle(persona.color)
-            .frame(width: size, height: size)
-            .background(persona.color.opacity(0.14), in: Circle())
-            .overlay(Circle().stroke(persona.color.opacity(0.22), lineWidth: 0.5))
-            .accessibilityLabel(persona.label)
+        Group {
+            if let img = TeamAvatars.shared.image(persona.key) {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(persona.color.opacity(0.5), lineWidth: max(1, size / 28)))
+            } else {
+                Text(String(persona.name.prefix(1)))
+                    .font(.system(size: size * 0.44, weight: .semibold, design: .rounded))
+                    .foregroundStyle(persona.color)
+                    .frame(width: size, height: size)
+                    .background(persona.color.opacity(0.14), in: Circle())
+                    .overlay(Circle().stroke(persona.color.opacity(0.22), lineWidth: 0.5))
+            }
+        }
+        .accessibilityLabel(persona.label)
     }
 }
 

@@ -256,6 +256,16 @@ struct APIClient {
         try await request("api/approvals/action/\(id)", method: "POST", body: ["approve": approve])
     }
 
+    /// Rohdaten abrufen (z. B. Bilder des Teams)
+    func rawData(_ path: String) async throws -> Data {
+        guard let base = AppConfig.serverURL else { throw APIError.noServer }
+        var req = URLRequest(url: base.appending(path: path))
+        req.setValue("Bearer \(try await auth.validAccessToken())", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await Self.session.data(for: req)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.http((response as? HTTPURLResponse)?.statusCode ?? 0, "Bild nicht geladen") }
+        return data
+    }
+
     func request<T: Decodable>(_ path: String, method: String = "GET", body: (any Encodable)? = nil, retry: Bool = true) async throws -> T {
         guard let base = AppConfig.serverURL else { throw APIError.noServer }
         // Pfad und Abfrage getrennt anhängen – appending(path:) würde ein „?“ maskieren.

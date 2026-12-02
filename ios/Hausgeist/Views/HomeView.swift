@@ -129,8 +129,12 @@ struct HomeView: View {
             .background(HG.canvas.ignoresSafeArea())
             .navigationTitle("Zuhause")
             .toolbarTitleDisplayMode(.inlineLarge)
-            .refreshable { await load() }
-            .task { await load() }
+            .refreshable { await load(); await TeamAvatars.shared.refresh(auth: auth) }
+            .task {
+                async let a: Void = load()
+                async let b: Void = TeamAvatars.shared.refresh(auth: auth)
+                _ = await (a, b)
+            }
         }
     }
 
