@@ -115,6 +115,7 @@ struct RoutinesView: View {
                 if !pushEnabled { Text("Dafür in der Add-on-Konfiguration den APNs-Schlüssel eintragen (einmalig).") }
             }
         }
+        .hgCanvas()
         .navigationTitle("Routinen & Ablage")
         .toolbar { Button("Sichern") { Task { await save() } }.disabled(!loaded) }
         .task { await load() }

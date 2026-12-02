@@ -86,6 +86,7 @@ struct TvView: View {
                 Text("In Couchpotato: Einstellungen → Hausgeist → Koppeln. Der Fernseher zeigt einen 6-stelligen Code, der 10 Minuten gilt. Der Name ist das, was du später sagst: „Spiel Pokémon im Kinderzimmer“.")
             }
         }
+        .hgCanvas()
         .navigationTitle("Fernseher")
         .refreshable { await load() }
         .task { await load() }

@@ -133,6 +133,7 @@ struct AccountsView: View {
             }
             }
         }
+        .hgCanvas()
         .navigationTitle(isAdmin ? "Konten & Empfänger" : "Meine Konten")
         .task {
             banking.onAccountsChanged = { await load(); await loadOverview() }
@@ -210,6 +211,7 @@ struct AccountForm: View {
                     Section { Button("Konto entfernen", role: .destructive) { Task { await delete(account) } } }
                 }
             }
+            .hgCanvas()
             .navigationTitle(account?.label ?? "Neues Konto")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -273,6 +275,7 @@ struct PayeeForm: View {
                     Text("Nur IBANs eintragen, die du selbst geprüft hast – z. B. vom Vertrag oder aus dem Kundenportal.")
                 }
             }
+            .hgCanvas()
             .navigationTitle("Neuer Empfänger")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

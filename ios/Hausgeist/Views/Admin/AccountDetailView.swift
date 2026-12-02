@@ -201,6 +201,7 @@ struct RecurringPaymentsView: View {
                 }
             }
         }
+        .hgCanvas()
         .navigationTitle("Regelmäßige Zahlungen")
         .navigationBarTitleDisplayMode(.inline)
     }

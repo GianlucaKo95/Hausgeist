@@ -20,6 +20,7 @@ struct MemoriesView: View {
                     .swipeActions { Button("Vergessen", systemImage: "trash", role: .destructive) { Task { await delete(m) } } }
             }
         }
+        .hgCanvas()
         .navigationTitle("Gedächtnis")
         .toolbar {
             if !items.isEmpty {

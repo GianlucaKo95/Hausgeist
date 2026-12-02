@@ -91,20 +91,20 @@ struct APIClient {
     }
 
     /// Startet eine Anfrage als Auftrag auf dem Pi. Kommt die Antwort innerhalb von 25 s, ist sie gleich dabei.
-    func chatStart(_ message: String, attachments: [ChatAttachment] = []) async throws -> (reply: String?, jobId: String?) {
-        if AppConfig.isDemo { return (DemoData.reply, nil) }
+    func chatStart(_ message: String, attachments: [ChatAttachment] = []) async throws -> (reply: String?, jobId: String?, agents: [String]) {
+        if AppConfig.isDemo { return (DemoData.reply, nil, ["document"]) }
         struct File: Encodable { let name: String; let mime: String; let data: String }
         struct Body: Encodable { let message: String; let attachments: [File]; let async: Bool; let conversation_id: String? }
-        struct R: Decodable { let reply: String?; let job_id: String?; let conversation_id: String? }
+        struct R: Decodable { let reply: String?; let job_id: String?; let conversation_id: String?; let agents: [String]? }
         let body = Body(message: message, attachments: attachments.map {
             File(name: $0.name, mime: $0.mime, data: $0.data.base64EncodedString())
         }, async: true, conversation_id: UserDefaults.standard.string(forKey: "conversationId"))
         let r: R = try await request("api/chat", method: "POST", body: body)
         if let c = r.conversation_id { UserDefaults.standard.set(c, forKey: "conversationId") }
-        return (r.reply, r.job_id)
+        return (r.reply, r.job_id, r.agents ?? [])
     }
 
-    struct ChatJobStatus: Decodable { let status: String; let reply: String?; let error: String? }
+    struct ChatJobStatus: Decodable { let status: String; let reply: String?; let error: String?; let agents: [String]? }
 
     func chatJob(_ id: String, wait: Int) async throws -> ChatJobStatus {
         try await request("api/chat/jobs/\(id)?wait=\(wait)")
@@ -194,17 +194,19 @@ struct APIClient {
 
     static func cachedMessages(_ id: String) -> [ChatMessage]? {
         struct M: Decodable { let sender: String; let text: String }
-        struct R: Decodable { let messages: [M] }
-        return ResponseCache.get("api/conversations/\(id)", as: R.self)?.messages
-            .map { ChatMessage(sender: ChatMessage.Sender(rawValue: $0.sender) ?? .ghost, text: $0.text) }
+        struct R: Decodable { let messages: [M]; let category: String? }
+        guard let r = ResponseCache.get("api/conversations/\(id)", as: R.self) else { return nil }
+        let agent = Persona.from(category: r.category).key
+        return r.messages.map { ChatMessage(sender: ChatMessage.Sender(rawValue: $0.sender) ?? .ghost, text: $0.text, agent: agent) }
     }
 
     func conversationMessages(_ id: String) async throws -> [ChatMessage] {
         if AppConfig.isDemo { return DemoData.chat }
         struct M: Decodable { let sender: String; let text: String }
-        struct R: Decodable { let messages: [M] }
+        struct R: Decodable { let messages: [M]; let category: String? }
         let r: R = try await request("api/conversations/\(id)")
-        return r.messages.map { ChatMessage(sender: ChatMessage.Sender(rawValue: $0.sender) ?? .ghost, text: $0.text) }
+        let agent = Persona.from(category: r.category).key
+        return r.messages.map { ChatMessage(sender: ChatMessage.Sender(rawValue: $0.sender) ?? .ghost, text: $0.text, agent: agent) }
     }
 
     func openConversation(_ id: String) async throws {

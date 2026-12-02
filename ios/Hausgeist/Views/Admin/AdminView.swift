@@ -8,25 +8,25 @@ struct AdminSection: View {
         if let me, me.role != "child" {
             if me.role == "admin" {
                 Section("Haushalt") {
-                    NavigationLink { PeopleView() } label: { Label("Personen", systemImage: "person.2") }
-                    NavigationLink { CalendarsAdminView() } label: { Label("Kalender", systemImage: "calendar") }
-                    NavigationLink { BringView() } label: { Label("Einkaufslisten", systemImage: "cart") }
-                    NavigationLink { RoutinesView() } label: { Label("Routinen und Ablage", systemImage: "clock.arrow.circlepath") }
+                    NavigationLink { PeopleView() } label: { HGIconLabel(title: "Personen", symbol: "person.2", color: Persona.harvey.color) }
+                    NavigationLink { CalendarsAdminView() } label: { HGIconLabel(title: "Kalender", symbol: "calendar", color: Persona.key("family").color) }
+                    NavigationLink { BringView() } label: { HGIconLabel(title: "Einkaufslisten", symbol: "cart", color: Persona.key("shopping").color) }
+                    NavigationLink { RoutinesView() } label: { HGIconLabel(title: "Routinen und Ablage", symbol: "clock.arrow.circlepath", color: Persona.harvey.color) }
                 }
             }
             Section {
                 NavigationLink { MailboxesView(me: me) } label: {
-                    Label(me.role == "admin" ? "Postfächer" : "Meine Postfächer", systemImage: "envelope")
+                    HGIconLabel(title: me.role == "admin" ? "Postfächer" : "Meine Postfächer", symbol: "envelope", color: Persona.key("communication").color)
                 }
                 if me.role == "admin" {
-                    NavigationLink { AccountsView(me: me) } label: { Label("Konten und Empfänger", systemImage: "eurosign.bank.building") }
-                    NavigationLink { TradingView() } label: { Label("Trading (Spielgeld)", systemImage: "chart.line.uptrend.xyaxis") }
+                    NavigationLink { AccountsView(me: me) } label: { HGIconLabel(title: "Konten und Empfänger", symbol: "eurosign.bank.building", color: Persona.key("finance").color) }
+                    NavigationLink { TradingView() } label: { HGIconLabel(title: "Trading (Spielgeld)", symbol: "chart.line.uptrend.xyaxis", color: Persona.key("finance").color) }
                 } else {
-                    NavigationLink { AccountsView(me: me) } label: { Label("Meine Konten", systemImage: "eurosign.bank.building") }
+                    NavigationLink { AccountsView(me: me) } label: { HGIconLabel(title: "Meine Konten", symbol: "eurosign.bank.building", color: Persona.key("finance").color) }
                 }
                 // Der Admin verbindet seinen iCloud-Zugang oben unter „Kalender“
                 if me.role != "admin" {
-                    NavigationLink { MyICloudView() } label: { Label("Mein iCloud-Kalender", systemImage: "calendar.badge.clock") }
+                    NavigationLink { MyICloudView() } label: { HGIconLabel(title: "Mein iCloud-Kalender", symbol: "calendar.badge.clock", color: Persona.key("family").color) }
                 }
             } header: {
                 Text(me.role == "admin" ? "Post und Geld" : "Meine Post, Konten und Kalender")
@@ -37,9 +37,9 @@ struct AdminSection: View {
             }
             if me.role == "admin" {
                 Section {
-                    NavigationLink { SmartHomeView() } label: { Label("Smart Home", systemImage: "house") }
-                    NavigationLink { TvView() } label: { Label("Fernseher", systemImage: "tv") }
-                    NavigationLink { NetworkPcView() } label: { Label("Netzwerk und PC", systemImage: "desktopcomputer") }
+                    NavigationLink { SmartHomeView() } label: { HGIconLabel(title: "Smart Home", symbol: "house", color: Persona.key("household").color) }
+                    NavigationLink { TvView() } label: { HGIconLabel(title: "Fernseher", symbol: "tv", color: Persona.key("tv").color) }
+                    NavigationLink { NetworkPcView() } label: { HGIconLabel(title: "Netzwerk und PC", symbol: "desktopcomputer", color: Persona.key("it").color) }
                 } header: {
                     Text("Geräte")
                 } footer: {

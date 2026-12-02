@@ -24,10 +24,18 @@ struct ConversationsView: View {
                     Section {
                         ForEach(section.items) { c in row(c) }
                     } header: {
-                        Label(section.name, systemImage: Self.icon(section.name))
+                        let p = Persona.from(category: section.name)
+                        HStack(spacing: HG.s8) {
+                            AgentAvatar(persona: p, size: 24)
+                            Text(p.name).font(HG.title).foregroundStyle(.primary)
+                            Text(p.role).font(HG.caption).foregroundStyle(.secondary)
+                        }
+                        .textCase(nil)
+                        .padding(.bottom, 2)
                     }
                 }
             }
+            .hgCanvas()
             .navigationTitle("Verlauf")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Schließen") { dismiss() } } }
@@ -40,7 +48,8 @@ struct ConversationsView: View {
         var order: [String] = []
         var groups: [String: [APIClient.ConversationInfo]] = [:]
         for c in items {
-            let k = c.category ?? "Harvey (Koordinator)"
+            // Alte und neue Bereichsnamen zusammenführen
+            let k = Persona.from(category: c.category).label
             if groups[k] == nil { order.append(k) }
             groups[k, default: []].append(c)
         }
@@ -51,8 +60,8 @@ struct ConversationsView: View {
         Button { Task { await open(c) } } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(c.title).foregroundStyle(.primary).lineLimit(2)
-                    Text(subtitle(c)).font(.caption).foregroundStyle(.secondary)
+                    Text(c.title).font(HG.body).foregroundStyle(.primary).lineLimit(2)
+                    Text(subtitle(c)).font(HG.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if opening == c.id { ProgressView() }

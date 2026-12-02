@@ -13,29 +13,42 @@ struct ApprovalsView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                if let error {
-                    Section { Text(error).foregroundStyle(.red) }
-                }
-                if let list {
-                    if list.payments.isEmpty && list.actions.isEmpty {
-                        ContentUnavailableView("Alles erledigt", systemImage: "checkmark.seal",
-                                               description: Text("Keine offenen Freigaben"))
+            ScrollView {
+                VStack(alignment: .leading, spacing: HG.s24) {
+                    if let error {
+                        HGCard { Label(error, systemImage: "exclamationmark.triangle").font(HG.caption).foregroundStyle(HG.critical) }
                     }
-                    if !list.payments.isEmpty {
-                        Section("Zahlungen") {
-                            ForEach(list.payments) { p in paymentRow(p) }
+                    if let list {
+                        if list.payments.isEmpty && list.actions.isEmpty {
+                            VStack(spacing: HG.s12) {
+                                Image(systemName: "checkmark.seal.fill").font(.system(size: 44)).foregroundStyle(HG.positive)
+                                Text("Alles erledigt").font(.system(size: 22, weight: .bold))
+                                Text("Nichts wartet auf dich. Harvey meldet sich, sobald etwas deine Freigabe braucht.")
+                                    .font(HG.body).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 80)
                         }
-                    }
-                    if !list.actions.isEmpty {
-                        Section("Weitere Aktionen") {
-                            ForEach(list.actions) { a in actionRow(a) }
+                        if !list.payments.isEmpty {
+                            VStack(alignment: .leading, spacing: HG.s12) {
+                                HGSectionTitle(text: "Zahlungen")
+                                ForEach(list.payments) { p in paymentRow(p) }
+                            }
                         }
+                        if !list.actions.isEmpty {
+                            VStack(alignment: .leading, spacing: HG.s12) {
+                                HGSectionTitle(text: "Weitere Aktionen")
+                                ForEach(list.actions) { a in actionRow(a) }
+                            }
+                        }
+                    } else if error == nil {
+                        ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
                     }
-                } else if error == nil {
-                    ProgressView().frame(maxWidth: .infinity)
                 }
+                .padding(.horizontal, HG.s16)
+                .padding(.bottom, HG.s32)
             }
+            .background(HG.canvas.ignoresSafeArea())
             .navigationTitle("Freigaben")
             .refreshable { await load() }
             .task { await load() }
@@ -56,74 +69,119 @@ struct ApprovalsView: View {
     }
 
     private func paymentRow(_ p: PaymentApproval) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(p.issuer).font(.headline)
-                Spacer()
-                Text(euro(p.amount_cents)).font(.headline.monospacedDigit())
-            }
-            payeeBadge(p.payee_status)
-            Group {
-                Text("IBAN \(p.iban)")
-                if let due = p.due_date { Text("Fällig \(germanDate(due))") }
-                if let acc = p.account { Text("Von Konto: \(acc)") }
-                if let r = p.recipient_name { Text("Rechnung an: \(r)") }
-                if let ref = p.reference { Text("Zweck: \(ref)") }
-            }
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            if let note = p.note {
-                Label(note, systemImage: "exclamationmark.triangle").font(.subheadline).foregroundStyle(.orange)
-            }
-            decisionButtons(enabled: p.can_decide, id: p.id,
-                            approve: { pendingPayment = p },
-                            reject: { Task { await decide(payment: p, approve: false) } })
-            if !p.can_decide {
-                Text("Das darf nur der Admin freigeben").font(.footnote).foregroundStyle(.secondary)
+        HGCard {
+            VStack(alignment: .leading, spacing: HG.s16) {
+                HStack(alignment: .top, spacing: HG.s12) {
+                    AgentAvatar(persona: .key("finance"), size: 36)
+                    VStack(alignment: .leading, spacing: HG.s4) {
+                        Text(p.issuer).font(HG.title).lineLimit(2)
+                        payeeBadge(p.payee_status)
+                    }
+                    Spacer(minLength: HG.s8)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(euro(p.amount_cents)).font(.system(size: 22, weight: .bold).monospacedDigit())
+                        if let due = p.due_date { Text("fällig \(germanDate(due))").font(HG.caption).foregroundStyle(.secondary) }
+                    }
+                }
+                VStack(alignment: .leading, spacing: HG.s8) {
+                    detail("Von Konto", p.account)
+                    detail("An", p.recipient_name)
+                    detail("Zweck", p.reference)
+                    detail("IBAN", p.iban, mono: true)
+                }
+                if let note = p.note {
+                    Label(note, systemImage: "exclamationmark.triangle.fill")
+                        .font(HG.caption)
+                        .foregroundStyle(HG.warning)
+                        .padding(HG.s12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(HG.warning.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                decisionButtons(enabled: p.can_decide, id: p.id,
+                                approve: { pendingPayment = p },
+                                reject: { Task { await decide(payment: p, approve: false) } })
+                if !p.can_decide {
+                    Text("Das darf nur der Admin freigeben").font(HG.caption).foregroundStyle(.secondary)
+                }
             }
         }
-        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private func detail(_ label: String, _ value: String?, mono: Bool = false) -> some View {
+        if let value, !value.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: HG.s12) {
+                Text(label).font(HG.caption).foregroundStyle(.secondary).frame(width: 72, alignment: .leading)
+                Text(value).font(mono ? .system(size: 15).monospaced() : .system(size: 15)).foregroundStyle(.primary.opacity(0.85))
+                    .textSelection(.enabled)
+            }
+        }
+    }
+
+    private func actionPersona(_ kind: String) -> Persona {
+        switch kind {
+        case "send_mail": return .key("communication")
+        case "order": return .key("shopping")
+        case "ha_service": return .key("household")
+        case "calendar_event": return .key("family")
+        case "booking": return .key("research")
+        case "pc_command", "fritz_reboot": return .key("it")
+        default: return .harvey
+        }
     }
 
     private func actionRow(_ a: ActionApproval) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(kindTitle(a.kind), systemImage: kindIcon(a.kind)).font(.headline)
-            Text(a.summary).font(a.kind == "pc_command" ? .caption.monospaced() : .subheadline).foregroundStyle(.secondary)
-                .textSelection(.enabled)
-            decisionButtons(enabled: a.can_decide, id: a.id,
-                            approve: { pendingAction = a },
-                            reject: { Task { await decide(action: a, approve: false) } })
-            if !a.can_decide {
-                Text("Darüber entscheidet jemand anderes").font(.footnote).foregroundStyle(.secondary)
+        HGCard {
+            VStack(alignment: .leading, spacing: HG.s16) {
+                HStack(spacing: HG.s12) {
+                    AgentAvatar(persona: actionPersona(a.kind), size: 36)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(kindTitle(a.kind)).font(HG.title)
+                        Text("von \(actionPersona(a.kind).name)").font(HG.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if let c = a.amount_cents { Text(euro(c)).font(.system(size: 22, weight: .bold).monospacedDigit()) }
+                }
+                Text(a.summary)
+                    .font(a.kind == "pc_command" ? .system(size: 13).monospaced() : .system(size: 15))
+                    .foregroundStyle(.primary.opacity(0.85))
+                    .textSelection(.enabled)
+                    .padding(HG.s12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(HG.surfaceRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                decisionButtons(enabled: a.can_decide, id: a.id,
+                                approve: { pendingAction = a },
+                                reject: { Task { await decide(action: a, approve: false) } })
+                if !a.can_decide {
+                    Text("Darüber entscheidet jemand anderes").font(HG.caption).foregroundStyle(.secondary)
+                }
             }
         }
-        .padding(.vertical, 4)
     }
 
     private func decisionButtons(enabled: Bool, id: String, approve: @escaping () -> Void, reject: @escaping () -> Void) -> some View {
-        HStack {
-            Button("Ablehnen", role: .destructive, action: reject)
-                .buttonStyle(.bordered)
-            Spacer()
-            if working == id { ProgressView() }
-            Button("Freigeben", action: approve)
-                .buttonStyle(.borderedProminent)
+        HStack(spacing: HG.s12) {
+            Button("Ablehnen", action: reject)
+                .buttonStyle(HGSecondaryButtonStyle(tint: HG.critical))
+            Button(action: approve) {
+                HStack(spacing: HG.s8) {
+                    if working == id { ProgressView().tint(.white) }
+                    Text("Freigeben")
+                }
+            }
+            .buttonStyle(HGPrimaryButtonStyle())
         }
         .disabled(!enabled || working != nil)
-        .padding(.top, 4)
+        .opacity(enabled ? 1 : 0.5)
     }
 
     private func payeeBadge(_ status: String) -> some View {
         let (text, color): (String, Color) = switch status {
-        case "known": ("Bekannte IBAN", .green)
-        case "iban_changed": ("IBAN geändert", .red)
-        default: ("Neuer Empfänger", .orange)
+        case "known": ("Bekannte IBAN", HG.positive)
+        case "iban_changed": ("IBAN geändert", HG.critical)
+        default: ("Neuer Empfänger", HG.warning)
         }
-        return Text(text)
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
-            .foregroundStyle(color)
+        return HGChip(text: text, color: color)
     }
 
     private func kindTitle(_ k: String) -> String {

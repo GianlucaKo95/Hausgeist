@@ -82,6 +82,7 @@ struct CalendarsAdminView: View {
                 Button("Sichern") { Task { await save() } }.disabled(busy)
             }
         }
+        .hgCanvas()
         .navigationTitle("Kalender")
         .task { await load() }
         .alert("Kalender-Abo", isPresented: $addingFeed) {

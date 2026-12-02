@@ -244,6 +244,7 @@ struct BankLoginForm: View {
                     }
                 }
             }
+            .hgCanvas()
             .navigationTitle(bank.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -346,6 +347,7 @@ struct BankSearchView: View {
                 do { results = try await APIClient(auth: auth).searchBanks(query); error = nil }
                 catch { self.error = error.localizedDescription }
             }
+            .hgCanvas()
             .navigationTitle("Bank hinzufügen")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } } }

@@ -1,4 +1,4 @@
-import { sender } from "./agent-names.js";
+import { sender, displayCategory } from "./agent-names.js";
 import type { BankSync } from "./banking-sync.js";
 import type { ProactiveHub } from "./proactive.js";
 import type { CalendarHub } from "../adapters/calendar.js";
@@ -235,12 +235,12 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
 
         // App: Anfrage als Auftrag – läuft weiter, auch wenn die App in den Hintergrund geht.
         if (body.async === true) {
-          const job = jobs.start(user.id, work);
+          const job = jobs.start(user.id, work, agentsUsed);
           streamJob = job;
           // Sprachchat: sofort die Auftrags-ID, der Text kommt über /stream
           if (streaming) return json(res, 200, { pending: true, job_id: job.id, conversation_id: conv.id });
           const done = await jobs.wait(job.id, user.id, 25_000);
-          if (done && done.status === "done") return json(res, 200, { reply: done.reply, job_id: job.id, conversation_id: conv.id });
+          if (done && done.status === "done") return json(res, 200, { reply: done.reply, job_id: job.id, conversation_id: conv.id, agents: agentsUsed });
           if (done && done.status === "error") return json(res, 500, { error: done.error, job_id: job.id, conversation_id: conv.id });
           return json(res, 200, { pending: true, job_id: job.id, conversation_id: conv.id });
         }
@@ -304,7 +304,8 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
       const convMatch = path.match(/\/api\/conversations\/([0-9a-f-]{36})(\/open)?$/);
       if (convMatch && req.method === "GET") {
         const msgs = await conversations.messages(convMatch[1], user.id);
-        return msgs ? json(res, 200, { messages: msgs }) : json(res, 404, { error: "Gespräch nicht gefunden" });
+        const conv = msgs ? await conversations.get(convMatch[1], user.id) : null;
+        return msgs ? json(res, 200, { messages: msgs, category: displayCategory(conv?.category) }) : json(res, 404, { error: "Gespräch nicht gefunden" });
       }
       if (convMatch && convMatch[2] && req.method === "POST") {
         const c = await conversations.get(convMatch[1], user.id);
@@ -321,7 +322,7 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
         const wait = Math.min(Number(new URL(req.url ?? "/", "http://x").searchParams.get("wait") ?? 0) || 0, 25) * 1000;
         const job = await jobs.wait(jobMatch[1], user.id, wait);
         if (!job) return json(res, 404, { error: "Auftrag unbekannt (Hausgeist wurde evtl. neu gestartet)" });
-        return json(res, 200, { status: job.status, reply: job.reply ?? null, error: job.error ?? null });
+        return json(res, 200, { status: job.status, reply: job.reply ?? null, error: job.error ?? null, agents: job.agents ?? [] });
       }
       // Sprachchat: Antwort als Ereignisstrom (Server-Sent Events) – Text, sobald er entsteht
       const sm = path.match(/\/api\/chat\/jobs\/([\w-]{36})\/stream$/);

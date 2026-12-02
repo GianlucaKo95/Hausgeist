@@ -17,8 +17,20 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    LabeledContent("Angemeldet als", value: me?.name ?? auth.session?.email ?? "—")
-                    if let role = me?.role { LabeledContent("Rolle", value: roleName(role)) }
+                    // Profil: wer ist angemeldet
+                    HStack(spacing: HG.s12) {
+                        let name = me?.name ?? auth.session?.email ?? "—"
+                        Text(String(name.prefix(1)).uppercased())
+                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .frame(width: 48, height: 48)
+                            .background(HGColor.night.gradient, in: Circle())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(name).font(HG.title)
+                            if let role = me?.role { Text(roleName(role)).font(HG.caption).foregroundStyle(.secondary) }
+                        }
+                    }
+                    .padding(.vertical, HG.s4)
                     if let host = AppConfig.serverURL?.host() {
                         NavigationLink {
                             Form { serverSection }
@@ -33,16 +45,16 @@ struct SettingsView: View {
                 AdminSection(me: me)
                 Section {
                     NavigationLink { MemoriesView() } label: {
-                        Label("Was der Hausgeist über mich weiß", systemImage: "brain")
+                        HGIconLabel(title: "Was der Hausgeist über mich weiß", symbol: "brain", color: Persona.harvey.color)
                     }
                     Toggle(isOn: $shareLocation) {
-                        Label("Standort für Erinnerungen", systemImage: "location")
+                        HGIconLabel(title: "Standort für Erinnerungen", symbol: "location.fill", color: Persona.key("family").color)
                     }
                     .onChange(of: shareLocation) {
                         if shareLocation { LocationService.shared.start() } else { LocationService.shared.stop() }
                     }
                     Toggle(isOn: $speakReplies) {
-                        Label("Antworten im Chat vorlesen", systemImage: "speaker.wave.2")
+                        HGIconLabel(title: "Antworten im Chat vorlesen", symbol: "speaker.wave.2.fill", color: .gray)
                     }
                 } header: {
                     Text("Für mich")
@@ -58,6 +70,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            .hgCanvas()
             .navigationTitle("Einstellungen")
             .navigationDestination(item: $demoScreen) { screen in
                 switch screen {

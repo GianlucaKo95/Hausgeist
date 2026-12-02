@@ -29,6 +29,7 @@ struct PeopleView: View {
                 Text("Wer sich in der App anmelden soll, braucht hier eine E-Mail-Adresse und ein Konto mit derselben Adresse in Supabase (Authentication → Users).")
             }
         }
+        .hgCanvas()
         .navigationTitle("Haushalt")
         .toolbar { Button("Hinzufügen", systemImage: "plus") { creating = true } }
         .task { await load() }
@@ -84,6 +85,7 @@ struct PersonForm: View {
                     }
                 }
             }
+            .hgCanvas()
             .navigationTitle(person == nil ? "Neue Person" : person!.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

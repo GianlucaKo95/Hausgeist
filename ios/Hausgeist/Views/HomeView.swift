@@ -62,147 +62,230 @@ struct HomeView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
+            ScrollView {
+                VStack(alignment: .leading, spacing: HG.s24) {
                     hero
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                }
 
-                if let error {
-                    Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary) }
-                }
+                    if let error {
+                        HGCard { Label(error, systemImage: "exclamationmark.triangle").font(HG.caption).foregroundStyle(.secondary) }
+                    }
 
-                if let n = data?.approvals, n > 0 {
-                    Section {
-                        Button(action: onApprovals) {
-                            HStack(spacing: 12) {
-                                Image(systemName: "checkmark.shield")
-                                    .foregroundStyle(.tint)
-                                    .frame(width: 24)
-                                Text(n == 1 ? "1 Freigabe wartet auf dich" : "\(n) Freigaben warten auf dich")
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.footnote.weight(.medium))
-                                    .foregroundStyle(.tertiary)
+                    if let n = data?.approvals, n > 0 { waiting(n) }
+
+                    team
+
+                    if let events = data?.events {
+                        VStack(alignment: .leading, spacing: HG.s12) {
+                            HGSectionTitle(text: "Als Nächstes")
+                            HGCard(padding: 0) {
+                                if events.isEmpty {
+                                    Text("Keine Termine in den nächsten zwei Tagen")
+                                        .font(HG.body).foregroundStyle(.secondary).padding(HG.s16)
+                                }
+                                ForEach(Array(events.enumerated()), id: \.offset) { i, e in
+                                    eventRow(e).padding(.horizontal, HG.s16).padding(.vertical, HG.s12)
+                                    if i < events.count - 1 { Divider().padding(.leading, HG.s16) }
+                                }
                             }
                         }
                     }
-                }
 
-                if let events = data?.events {
-                    Section("Als Nächstes") {
-                        if events.isEmpty {
-                            Text("Keine Termine in den nächsten zwei Tagen")
-                                .foregroundStyle(.secondary)
+                    if let energy = data?.energy, !energy.isEmpty {
+                        VStack(alignment: .leading, spacing: HG.s12) {
+                            HGSectionTitle(text: "Energie")
+                            energyGrid(energy)
                         }
-                        ForEach(events, id: \.self) { e in eventRow(e) }
                     }
-                }
 
-                if let energy = data?.energy, !energy.isEmpty {
-                    Section("Energie") { energyGrid(energy) }
-                }
-
-                if let recent = data?.recent, !recent.isEmpty {
-                    Section("Zuletzt besprochen") {
-                        ForEach(recent) { c in
-                            Button { onConversation(c.id) } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: ConversationsView.icon(c.category ?? "Harvey (Koordinator)"))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 24)
-                                    Text(c.title)
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    Text(relative(c.updated_at))
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
+                    if let recent = data?.recent, !recent.isEmpty {
+                        VStack(alignment: .leading, spacing: HG.s12) {
+                            HGSectionTitle(text: "Zuletzt besprochen")
+                            HGCard(padding: 0) {
+                                ForEach(Array(recent.enumerated()), id: \.element.id) { i, c in
+                                    Button { onConversation(c.id) } label: {
+                                        HStack(spacing: HG.s12) {
+                                            AgentAvatar(persona: Persona.from(category: c.category), size: 32)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(c.title).font(HG.body).foregroundStyle(.primary).lineLimit(1)
+                                                Text("\(Persona.from(category: c.category).name) · \(relative(c.updated_at))")
+                                                    .font(HG.caption).foregroundStyle(.secondary)
+                                            }
+                                            Spacer()
+                                            Image(systemName: "chevron.right").font(HG.caption).foregroundStyle(.tertiary)
+                                        }
+                                        .padding(.horizontal, HG.s16).padding(.vertical, HG.s12)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    if i < recent.count - 1 { Divider().padding(.leading, 60) }
                                 }
                             }
                         }
                     }
                 }
+                .padding(.horizontal, HG.s16)
+                .padding(.bottom, HG.s32)
             }
+            .background(HG.canvas.ignoresSafeArea())
             .navigationTitle("Zuhause")
+            .toolbarTitleDisplayMode(.inlineLarge)
             .refreshable { await load() }
             .task { await load() }
         }
     }
 
-    // Der eine farbige Moment: der Geist in seinem Nachtblau
+    private var greeting: String {
+        let h = Calendar.current.component(.hour, from: .now)
+        let part = h < 11 ? "Guten Morgen" : h < 18 ? "Hallo" : "Guten Abend"
+        if let name = me?.name.split(separator: " ").first { return "\(part), \(name)" }
+        return part
+    }
+
+    // Der eine farbige Moment: Harvey im Nachtblau, zwei Wege zum Auftrag
     private var hero: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .bottom, spacing: 16) {
-                Ghost(width: 40)
-                VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: HG.s24) {
+            HStack(alignment: .center, spacing: HG.s16) {
+                Ghost(width: 36)
+                VStack(alignment: .leading, spacing: HG.s4) {
                     Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)))
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.7))
-                    Text("Was soll ich erledigen?")
-                        .font(.title3.weight(.semibold))
+                        .font(HG.caption)
+                        .foregroundStyle(.white.opacity(0.65))
+                    Text(greeting)
+                        .font(.system(size: 22, weight: .bold))
                         .foregroundStyle(.white)
+                    Text("Harvey und das Team sind bereit.")
+                        .font(HG.caption)
+                        .foregroundStyle(.white.opacity(0.65))
                 }
             }
-            HStack(spacing: 12) {
+            HStack(spacing: HG.s12) {
                 Button(action: onVoice) {
                     Label("Sprechen", systemImage: "waveform")
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .font(HG.title)
+                        .frame(maxWidth: .infinity, minHeight: 48)
                         .foregroundStyle(HGColor.night)
-                        .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                        .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 Button(action: onChat) {
                     Label("Schreiben", systemImage: "square.and.pencil")
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .font(HG.title)
+                        .frame(maxWidth: .infinity, minHeight: 48)
                         .foregroundStyle(.white)
-                        .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                        .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
             }
-            .font(.body.weight(.medium))
             .buttonStyle(.plain)
         }
-        .padding(20)
-        .background(HGColor.night, in: RoundedRectangle(cornerRadius: 20))
+        .padding(HG.s24)
+        .background(
+            ZStack(alignment: .topTrailing) {
+                HGColor.night
+                Circle().fill(HGColor.house.opacity(0.35)).frame(width: 220).blur(radius: 60).offset(x: 80, y: -90)
+            }
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .shadow(color: HGColor.night.opacity(0.25), radius: 20, x: 0, y: 10)
+    }
+
+    /// Was auf eine Entscheidung wartet – groß, gleich nach dem Gruß.
+    private func waiting(_ n: Int) -> some View {
+        Button(action: onApprovals) {
+            HGCard {
+                HStack(spacing: HG.s16) {
+                    Text("\(n)")
+                        .font(HG.number)
+                        .foregroundStyle(HG.accent)
+                        .frame(minWidth: 44)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(n == 1 ? "Freigabe wartet auf dich" : "Freigaben warten auf dich").font(HG.title).foregroundStyle(.primary)
+                        Text("Alles vorbereitet – ein Tippen genügt").font(HG.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(HG.caption).foregroundStyle(.tertiary)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Das Team als Gesichter – Antippen spricht den Agenten direkt an.
+    private var team: some View {
+        VStack(alignment: .leading, spacing: HG.s12) {
+            HGSectionTitle(text: "Dein Team")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: HG.s16) {
+                    ForEach(Persona.all.filter { me?.role != "child" || ["koordinator", "shopping", "family"].contains($0.key) }) { p in
+                        Button {
+                            onChat()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                NotificationCenter.default.post(name: .hgPrefillChat, object: p.key == "koordinator" ? "" : "\(p.name), ")
+                            }
+                        } label: {
+                            VStack(spacing: 6) {
+                                AgentAvatar(persona: p, size: 52)
+                                Text(p.name).font(HG.caption).foregroundStyle(.primary)
+                                Text(p.role).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            .frame(width: 68)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, HG.s4)
+                .padding(.vertical, HG.s4)
+            }
+        }
     }
 
     private func eventRow(_ e: Overview.Event) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(when(e))
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 92, alignment: .leading)
+        HStack(alignment: .firstTextBaseline, spacing: HG.s12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(e.title).lineLimit(2)
+                Text(dayText(e)).font(HG.caption).foregroundStyle(.secondary)
+                Text(timeText(e)).font(HG.title.monospacedDigit())
+            }
+            .frame(width: 76, alignment: .leading)
+            RoundedRectangle(cornerRadius: 2).fill(HG.accent.opacity(0.5)).frame(width: 3, height: 32)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(e.title).font(HG.body).lineLimit(2)
                 Text([e.location, e.calendar].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.footnote)
+                    .font(HG.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
+            Spacer(minLength: 0)
         }
     }
 
     private func energyGrid(_ energy: [String: Overview.Figure]) -> some View {
         let order: [(String, String)] = [("pv_power", "Solar"), ("battery_soc", "Speicher"), ("house_power", "Haus"), ("grid_power", "Netz")]
         let items = order.compactMap { key, label in energy[key].map { (label, $0) } }
-        return Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 12) {
-            ForEach(Array(stride(from: 0, to: items.count, by: 2)), id: \.self) { i in
-                GridRow {
-                    figure(items[i])
-                    if i + 1 < items.count { figure(items[i + 1]) } else { Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]) }
-                }
-            }
+        return LazyVGrid(columns: [GridItem(.flexible(), spacing: HG.s12), GridItem(.flexible(), spacing: HG.s12)], spacing: HG.s12) {
+            ForEach(items.indices, id: \.self) { i in figure(items[i]) }
         }
-        .padding(.vertical, 4)
     }
 
     private func figure(_ item: (String, Overview.Figure)) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(item.0).font(.footnote).foregroundStyle(.secondary)
-            Text(format(item.1)).font(.title3.weight(.medium).monospacedDigit())
+        let icon: String = switch item.0 {
+        case "Solar": "sun.max.fill"
+        case "Speicher": "battery.75percent"
+        case "Haus": "house.fill"
+        default: "bolt.fill"
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        let tint: Color = switch item.0 {
+        case "Solar": .orange
+        case "Speicher": HG.positive
+        case "Haus": HG.accent
+        default: item.1.value < 0 ? HG.positive : .secondary
+        }
+        return HGCard {
+            VStack(alignment: .leading, spacing: HG.s8) {
+                Label(item.0, systemImage: icon).font(HG.caption).foregroundStyle(tint)
+                Text(format(item.1)).font(.system(size: 22, weight: .bold).monospacedDigit())
+                if item.0 == "Netz" {
+                    Text(item.1.value < 0 ? "Einspeisung" : "Bezug").font(HG.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 
     // MARK: Formatierung
@@ -223,6 +306,17 @@ struct HomeView: View {
         f.timeZone = .current
         f.dateFormat = "yyyy-MM-dd"
         return f.date(from: String(s.prefix(10)))
+    }
+
+    private func dayText(_ e: Overview.Event) -> String {
+        guard let d = parse(e.start) else { return "" }
+        let cal = Calendar.current
+        return cal.isDateInToday(d) ? "Heute" : cal.isDateInTomorrow(d) ? "Morgen" : d.formatted(.dateTime.weekday(.abbreviated))
+    }
+
+    private func timeText(_ e: Overview.Event) -> String {
+        guard let d = parse(e.start) else { return "" }
+        return e.all_day ? "ganztags" : d.formatted(date: .omitted, time: .shortened)
     }
 
     private func when(_ e: Overview.Event) -> String {

@@ -11,7 +11,7 @@ enum DemoData {
         • **Handyvertrag Annika** – kündigen bis **31.01.2027**
 
         Soll ich dir für das Fitnessstudio eine Kündigung entwerfen?
-        """),
+        """, agent: "document"),
         ChatMessage(sender: .me, text: "Ja, bitte. Und setz Milch und Kaffee auf die Einkaufsliste."),
     ]
 
@@ -48,7 +48,7 @@ enum DemoData {
         ],
         energy: ["pv_power": .init(value: 2140, unit: "W"), "battery_soc": .init(value: 76, unit: "%"),
                  "house_power": .init(value: 640, unit: "W"), "grid_power": .init(value: -1310, unit: "W")],
-        recent: [.init(id: "d1", title: "Verträge kündigen", category: "Dokumente", updated_at: "2026-11-24T08:00:00Z"),
-                 .init(id: "d2", title: "Hotel Rom Ostern", category: "Recherche", updated_at: "2026-11-20T18:30:00Z")]
+        recent: [.init(id: "d1", title: "Verträge kündigen", category: "Mike (Dokumente)", updated_at: "2026-11-24T08:00:00Z"),
+                 .init(id: "d2", title: "Hotel Rom Ostern", category: "Rachel (Recherche)", updated_at: "2026-11-20T18:30:00Z")]
     )
 }

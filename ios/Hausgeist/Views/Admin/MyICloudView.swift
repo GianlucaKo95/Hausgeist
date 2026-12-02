@@ -69,6 +69,7 @@ struct MyICloudView: View {
                 }
             }
         }
+        .hgCanvas()
         .navigationTitle("Mein iCloud-Kalender")
         .navigationBarTitleDisplayMode(.inline)
         .overlay { if loading { ProgressView() } }

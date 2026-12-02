@@ -51,6 +51,7 @@ jobs:
             xcrun simctl io "$UDID" screenshot "shots/$name.png"
           }
           shoot 1-login
+          shoot 0-zuhause -uiDemo -tab home
           shoot 2-chat -uiDemo -tab chat
           shoot 3-freigaben -uiDemo -tab approvals
           shoot 4-einstellungen -uiDemo -tab settings

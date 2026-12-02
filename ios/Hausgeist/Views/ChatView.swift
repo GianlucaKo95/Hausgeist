@@ -8,6 +8,8 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var id = UUID()
     let sender: Sender
     let text: String
+    /// Agent, der die Antwort hauptsächlich bearbeitet hat (Schlüssel wie „finance“)
+    var agent: String? = nil
 }
 
 /// Chatverlauf und offene Aufträge überleben das Beenden der App.
@@ -60,7 +62,7 @@ struct ChatView: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
+                    LazyVStack(alignment: .leading, spacing: HG.s16) {
                         if messages.isEmpty {
                             emptyState
                         }
@@ -68,11 +70,11 @@ struct ChatView: View {
                             bubble(msg).id(msg.id)
                         }
                         if busy {
-                            HStack(spacing: 8) {
+                            HStack(spacing: HG.s8) {
                                 GhostWorking(width: 12)
-                                Text("Hausgeist arbeitet …").foregroundStyle(.secondary)
+                                Text("Harvey kümmert sich darum …").foregroundStyle(.secondary)
                             }
-                            .font(.subheadline)
+                            .font(HG.caption)
                             .padding(.vertical, 4)
                             .id("busy")
                         }
@@ -89,6 +91,7 @@ struct ChatView: View {
                     if busy { withAnimation { proxy.scrollTo("busy", anchor: .bottom) } }
                 }
             }
+            .background(HG.canvas.ignoresSafeArea())
             .safeAreaInset(edge: .bottom) { composer }
             .safeAreaInset(edge: .top) {
                 if conversation {
@@ -141,6 +144,15 @@ struct ChatView: View {
             }
             .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 5, matching: .images)
             .onChange(of: photoItems) { Task { await loadPhotos() } }
+            .onReceive(NotificationCenter.default.publisher(for: .hgPrefillChat)) { note in
+                if let text = note.object as? String {
+                    Task {
+                        if !messages.isEmpty && !busy { await reset() }
+                        input = text
+                        focused = true
+                    }
+                }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .hgOpenVoice)) { _ in
                 if !busy { showVoice = true }
             }
@@ -167,7 +179,7 @@ struct ChatView: View {
             .alert("Anhang", isPresented: Binding(get: { attachError != nil }, set: { if !$0 { attachError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(attachError ?? "") }
-            .navigationTitle("Hausgeist")
+            .navigationTitle("Harvey")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -181,71 +193,98 @@ struct ChatView: View {
     }
 
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Ghost(width: 32, fill: Color.accentColor, eyes: Color(.systemBackground))
-                .padding(.bottom, 16)
-            Text("Was soll ich erledigen?")
-                .font(.title2.weight(.semibold))
-            Text("Zum Beispiel")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .padding(.top, 4)
-                .padding(.bottom, 8)
-            VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: HG.s24) {
+            HStack(spacing: HG.s12) {
+                AgentAvatar(persona: .harvey, size: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Was soll ich erledigen?").font(.system(size: 22, weight: .bold))
+                    Text("Ich verteile es an das richtige Teammitglied.").font(HG.caption).foregroundStyle(.secondary)
+                }
+            }
+            VStack(alignment: .leading, spacing: HG.s8) {
                 ForEach(examples, id: \.self) { ex in
                     Button {
-                        input = ex
+                        input = ex.text
                         focused = true
                     } label: {
-                        HStack(spacing: 12) {
-                            Text(ex)
+                        HStack(spacing: HG.s12) {
+                            AgentAvatar(persona: .key(ex.agent), size: 28)
+                            Text(ex.text)
+                                .font(HG.body)
                                 .foregroundStyle(.primary)
                                 .multilineTextAlignment(.leading)
-                            Spacer(minLength: 8)
-                            Image(systemName: "arrow.up.left")
-                                .font(.footnote)
-                                .foregroundStyle(.tertiary)
+                            Spacer(minLength: HG.s8)
+                            Image(systemName: "arrow.up.left").font(HG.caption).foregroundStyle(.tertiary)
                         }
-                        .padding(.vertical, 12)
+                        .padding(HG.s12)
+                        .background(HG.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(HG.hairline, lineWidth: 0.5))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    if ex != examples.last { Divider() }
                 }
             }
             Button {
                 showHistory = true
             } label: {
-                Label("Früheres Gespräch fortsetzen", systemImage: "clock.arrow.circlepath")
-                    .font(.subheadline)
+                Label("Früheres Gespräch fortsetzen", systemImage: "clock.arrow.circlepath").font(HG.caption)
             }
-            .padding(.top, 16)
         }
-        .padding(.top, 32)
+        .padding(.top, HG.s24)
     }
 
-    private var examples: [String] {
+    private struct Example: Hashable { let text: String; let agent: String }
+
+    private var examples: [Example] {
         if me?.role == "child" {
-            return ["Setz Milch auf die Einkaufsliste", "Welche Termine habe ich diese Woche?"]
+            return [Example(text: "Setz Milch auf die Einkaufsliste", agent: "shopping"), Example(text: "Welche Termine habe ich diese Woche?", agent: "family")]
         }
         return [
-            "Welche Rechnungen sind diesen Monat offen?",
-            "Welche Verträge kann ich bald kündigen?",
-            "Wann lohnt sich heute die Waschmaschine mit PV-Strom?",
-            "Was steht morgen im Familienkalender?",
-            "Erinner mich morgen um 8 an den Müll",
+            Example(text: "Welche Rechnungen sind diesen Monat offen?", agent: "finance"),
+            Example(text: "Welche Verträge kann ich bald kündigen?", agent: "document"),
+            Example(text: "Wann lohnt sich heute die Waschmaschine mit PV-Strom?", agent: "household"),
+            Example(text: "Was steht morgen im Familienkalender?", agent: "family"),
+            Example(text: "Was ist heute Wichtiges in der Post?", agent: "communication"),
         ]
     }
 
+    @ViewBuilder
     private func bubble(_ msg: ChatMessage) -> some View {
+        if msg.sender == .ghost {
+            // Antwort mit Gesicht und Namen des Agenten
+            let p = Persona.key(msg.agent ?? "koordinator")
+            HStack(alignment: .top, spacing: HG.s8) {
+                AgentAvatar(persona: p, size: 28)
+                VStack(alignment: .leading, spacing: HG.s4) {
+                    Text(p.name).font(HG.caption).foregroundStyle(p.color)
+                    bubbleText(msg)
+                }
+                Spacer(minLength: 24)
+            }
+        } else {
+            bubbleText(msg)
+        }
+    }
+
+    private func bubbleText(_ msg: ChatMessage) -> some View {
         HStack {
-            if msg.sender == .me { Spacer(minLength: 40) }
+            if msg.sender == .me { Spacer(minLength: 48) }
             Text(LocalizedStringKey(msg.text))
+                .font(HG.body)
+                .lineSpacing(2)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(background(for: msg.sender), in: RoundedRectangle(cornerRadius: 16))
+                .background(background(for: msg.sender), in: UnevenRoundedRectangle(
+                    topLeadingRadius: msg.sender == .me ? 18 : 6, bottomLeadingRadius: 18,
+                    bottomTrailingRadius: msg.sender == .me ? 6 : 18, topTrailingRadius: 18, style: .continuous))
+                .overlay {
+                    if msg.sender == .ghost {
+                        UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 18, bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous)
+                            .stroke(HG.hairline, lineWidth: 0.5)
+                    }
+                }
                 .foregroundStyle(msg.sender == .me ? .white : .primary)
-                .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 16))
+                .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18))
                 .contextMenu {
                     Button("Kopieren", systemImage: "doc.on.doc") { UIPasteboard.general.string = Self.plain(msg.text) }
                     ShareLink(item: Self.plain(msg.text)) { Label("Teilen", systemImage: "square.and.arrow.up") }
@@ -253,7 +292,7 @@ struct ChatView: View {
                         Button("Vorlesen", systemImage: "speaker.wave.2") { Task { await speakAndWait(msg.text) } }
                     }
                 }
-            if msg.sender != .me { Spacer(minLength: 40) }
+            if msg.sender == .error { Spacer(minLength: 48) }
         }
     }
 
@@ -267,8 +306,8 @@ struct ChatView: View {
     private func background(for sender: ChatMessage.Sender) -> Color {
         switch sender {
         case .me: return .accentColor
-        case .ghost: return Color(.secondarySystemBackground)
-        case .error: return Color.red.opacity(0.15)
+        case .ghost: return HG.surface
+        case .error: return HG.critical.opacity(0.12)
         }
     }
 
@@ -445,7 +484,7 @@ struct ChatView: View {
         do {
             let r = try await APIClient(auth: auth).chatStart(text, attachments: files)
             if let reply = r.reply {
-                await show(reply)
+                await show(reply, agents: r.agents)
             } else if let id = r.jobId {
                 ChatStore.pendingJobs.append(id)
                 await follow(id)
@@ -457,8 +496,8 @@ struct ChatView: View {
         }
     }
 
-    private func show(_ reply: String) async {
-        messages.append(ChatMessage(sender: .ghost, text: reply))
+    private func show(_ reply: String, agents: [String]? = nil) async {
+        messages.append(ChatMessage(sender: .ghost, text: reply, agent: Persona.lead(of: agents).key))
         if speakReplies || conversation { await speakAndWait(reply) }
     }
 
@@ -471,7 +510,7 @@ struct ChatView: View {
                 switch s.status {
                 case "done":
                     ChatStore.pendingJobs.removeAll { $0 == id }
-                    await show(s.reply ?? "")
+                    await show(s.reply ?? "", agents: s.agents)
                     return
                 case "error":
                     ChatStore.pendingJobs.removeAll { $0 == id }

@@ -61,6 +61,7 @@ struct MailboxesView: View {
                 .buttonStyle(.plain)
             }
         }
+        .hgCanvas()
         .navigationTitle(me.role == "admin" ? "Postfächer" : "Meine Postfächer")
         .toolbar { Button("Hinzufügen", systemImage: "plus") { creating = true } }
         .task { await load() }
@@ -198,6 +199,7 @@ struct MailboxForm: View {
                     Section { Button("Postfach entfernen", role: .destructive) { Task { await delete(box) } } }
                 }
             }
+            .hgCanvas()
             .navigationTitle(box?.name ?? "Neues Postfach")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

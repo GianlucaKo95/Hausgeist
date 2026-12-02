@@ -27,6 +27,7 @@ struct BringView: View {
                 if !remote.isEmpty { listsSection }
             }
         }
+        .hgCanvas()
         .navigationTitle("Einkaufslisten")
         .toolbar { if supported && !remote.isEmpty { Button("Sichern") { Task { await save() } }.disabled(busy) } }
         .task { await load() }

@@ -34,6 +34,7 @@ struct NetworkPcView: View {
                 setupSection
             }
         }
+        .hgCanvas()
         .navigationTitle("Netzwerk & PC")
         .toolbar { if supported { Button("Sichern") { Task { await save() } }.disabled(busy) } }
         .task { await load() }
@@ -243,6 +244,7 @@ struct PcEditSheet: View {
                 TextField("MAC-Adresse (zum Einschalten)", text: $pc.mac).textInputAutocapitalization(.characters).autocorrectionDisabled()
                 Stepper("SSH-Port \(pc.port)", value: $pc.port, in: 1...65535)
             }
+            .hgCanvas()
             .navigationTitle(pc.name.isEmpty ? "Computer" : pc.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

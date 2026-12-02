@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { db } from "./db.js";
 
-export interface Conversation { id: string; user_id: string; title: string; session_id: string | null; updated_at: string }
+export interface Conversation { id: string; user_id: string; title: string; session_id: string | null; updated_at: string; category?: string | null }
 export type Sender = "me" | "ghost" | "error";
 
 /**
@@ -29,7 +29,7 @@ export class Conversations {
   }
 
   async get(id: string, userId: string): Promise<Conversation | null> {
-    const { data } = await db().from("conversations").select("id, user_id, title, session_id, updated_at").eq("id", id).eq("user_id", userId).maybeSingle();
+    const { data } = await db().from("conversations").select("id, user_id, title, session_id, updated_at, category").eq("id", id).eq("user_id", userId).maybeSingle();
     return (data as Conversation) ?? null;
   }
 

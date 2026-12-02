@@ -37,6 +37,7 @@ struct TradingView: View {
                 }
             }
         }
+        .hgCanvas()
         .navigationTitle("Trading (Paper)")
         .task { await load() }
     }

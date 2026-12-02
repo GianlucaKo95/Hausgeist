@@ -5,6 +5,8 @@ extension Notification.Name {
     /// Tipp auf eine Freigabe-Mitteilung → Freigaben-Tab öffnen.
     static let hgOpenApprovals = Notification.Name("hgOpenApprovals")
     static let hgOpenVoice = Notification.Name("hgOpenVoice")
+    /// Startseite → Chat mit Text vorbelegen (object: String, z. B. „Louis, “)
+    static let hgPrefillChat = Notification.Name("hgPrefillChat")
     /// Startseite → früheres Gespräch im Chat öffnen (object: Gesprächs-ID)
     static let hgOpenConversation = Notification.Name("hgOpenConversation")
     /// Push angetippt, die zu einem Gespräch gehört (ID liegt in PushRouting)

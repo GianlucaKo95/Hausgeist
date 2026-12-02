@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 export interface ChatJob {
+  /** Agenten, die an der Antwort gearbeitet haben (für den Absender in der App) */
+  agents?: string[];
   id: string;
   userId: string;
   status: "running" | "done" | "error";
@@ -30,9 +32,9 @@ export class ChatJobs {
     private readonly graceMs = 4000,
   ) {}
 
-  start(userId: string, work: Promise<string>): ChatJob {
+  start(userId: string, work: Promise<string>, agents?: string[]): ChatJob {
     this.cleanup();
-    const job: ChatJob = { id: randomUUID(), userId, status: "running", created: Date.now(), delivered: false, notified: false, text: "" };
+    const job: ChatJob = { id: randomUUID(), userId, status: "running", created: Date.now(), delivered: false, notified: false, text: "", agents };
     this.jobs.set(job.id, job);
     work.then(
       (reply) => { job.status = "done"; job.reply = reply; },
