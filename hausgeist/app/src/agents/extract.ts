@@ -101,6 +101,18 @@ const tool = {
 
 export type FileMime = "application/pdf" | "image/jpeg" | "image/png" | "image/webp" | "image/gif";
 
+/** Echten Dateityp am Inhalt erkennen – Dateinamen lügen („IMG_6281.jpeg.pdf“ ist oft ein JPEG). */
+export function sniffMime(data: Buffer, fallback: string): string {
+  if (data.length < 12) return fallback;
+  if (data.subarray(0, 5).toString("latin1") === "%PDF-" || data.subarray(0, 1024).includes(Buffer.from("%PDF-"))) return "application/pdf";
+  if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return "image/jpeg";
+  if (data[0] === 0x89 && data.subarray(1, 4).toString("latin1") === "PNG") return "image/png";
+  if (data.subarray(0, 4).toString("latin1") === "RIFF" && data.subarray(8, 12).toString("latin1") === "WEBP") return "image/webp";
+  if (data.subarray(0, 4).toString("latin1") === "GIF8") return "image/gif";
+  if (data.subarray(4, 8).toString("latin1") === "ftyp" && /hei[cfx]|mif1|msf1/.test(data.subarray(8, 12).toString("latin1"))) return "image/heic";
+  return fallback;
+}
+
 export function isSupportedMime(m: string): m is FileMime {
   return ["application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif"].includes(m);
 }

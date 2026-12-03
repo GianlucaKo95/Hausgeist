@@ -28,3 +28,11 @@ test("Direkt angesprochene Agenten werden erkannt", () => {
   assert.equal(addressedAgent("Wo ist mein Paket?"), null);
   assert.equal(addressedAgent("Mein Paket von Katrina"), null);
 });
+
+import { sniffMime } from "../dist/agents/extract.js";
+test("Dateityp wird am Inhalt erkannt, nicht am Namen", () => {
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40)]);
+  assert.equal(sniffMime(jpeg, "application/pdf"), "image/jpeg");
+  assert.equal(sniffMime(Buffer.from("%PDF-1.7 xxxxxxxxxxxxxxxx"), "image/jpeg"), "application/pdf");
+  assert.equal(sniffMime(Buffer.from("unbekannt-unbekannt"), "application/pdf"), "application/pdf");
+});

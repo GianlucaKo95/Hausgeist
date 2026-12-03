@@ -7,7 +7,7 @@ import { formatEuro, noticeDeadline, type AppUser } from "../core/checks.js";
 import type { HomeAssistant } from "../adapters/homeassistant.js";
 import { parseEvents } from "../adapters/calendar.js";
 import type { ActionService } from "../core/actions.js";
-import { classifyDocument, isSupportedMime, type DocumentInfo, type FileMime } from "./extract.js";
+import { classifyDocument, isSupportedMime, sniffMime, type DocumentInfo, type FileMime } from "./extract.js";
 import type { IncomingMail } from "./communication.js";
 import type { DocumentAgent } from "./document.js";
 import type { FinanceAgent } from "./finance.js";
@@ -77,6 +77,8 @@ export class IntakeAgent {
 
   /** Einordnen und weiterleiten. Gibt eine Zusammenfassung für den Chat zurück. */
   async handleFile(src: IntakeSource): Promise<string> {
+    src = { ...src, mime: sniffMime(src.data, src.mime) };
+    if (src.mime === "image/heic") return "Das Bild ist im HEIC-Format – bitte als JPEG senden oder in der App hochladen.";
     if (!isSupportedMime(src.mime)) return `Dateityp ${src.mime} wird nicht unterstützt.`;
     const sha = createHash("sha256").update(src.data).digest("hex");
     const { data: seen } = await db().from("invoices").select("id, status").eq("source_sha256", sha).maybeSingle();

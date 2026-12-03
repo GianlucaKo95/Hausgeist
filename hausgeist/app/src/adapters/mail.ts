@@ -1,3 +1,4 @@
+import { sniffMime } from "../agents/extract.js";
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import nodemailer from "nodemailer";
@@ -109,7 +110,7 @@ export async function mailAttachments(mb: MailboxConfig, uid: number) {
     const files = p.attachments
       .map((a) => {
         const name = a.filename ?? "anhang";
-        const mime = name.toLowerCase().endsWith(".pdf") ? "application/pdf" : a.contentType;
+        const mime = sniffMime(a.content as Buffer, name.toLowerCase().endsWith(".pdf") ? "application/pdf" : a.contentType);
         return { filename: name, mime, data: a.content as Buffer };
       })
       .filter((f) => f.mime === "application/pdf" || (/^image\/(jpeg|png)$/.test(f.mime) && f.data.length > 30_000));
