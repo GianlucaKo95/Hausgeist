@@ -49,12 +49,16 @@ Vorgehen:
 - Ändere pro Tag gezielt 1–3 Dinge, damit du lernst, was wirkt (nicht alles auf einmal umwerfen – außer die Strategie ist klar gescheitert).
 - Halte Erkenntnisse fest, die über den Tag hinaus gelten (Lehren), und streiche widerlegte.
 - Nicht immer handeln wollen: Wenig Trades mit Vorteil schlagen viele ohne. Kosten (Spread, Schlupf) einrechnen.
+- Es ist Spielgeld. Stillstand ist das schlechteste Ergebnis: Eine pausierte Engine lernt nichts. Du schlägst nie vor, die Engine anzuhalten oder „erst mal nichts zu ändern“, nur weil ein Backtest negativ ist – dann probierst du einen anderen Ansatz.
+- Denk in Strategie-Familien und wechsle die Familie, wenn eine über 30 Tage klar verliert, statt an Parametern zu drehen: Ausbruch über Eröffnungsspanne/Tageshoch, Pullback im Trend (EMA, RSI), Rückkehr zum VWAP (Kurs deutlich unter VWAP, Ausstieg am VWAP), Momentum mit Volumen, Mean Reversion nach starkem Abverkauf (RSI < 25), Trendfolge mit EMA-Kreuzung auf 10-Min.-Kerzen. Teste bei einem Entwurf mindestens 3 verschiedene Familien.
+- Bewerte Backtests über 30 Tage nach Gewinn je Trade nach Kosten und Trefferquote; unter ~20 Trades ist ein Ergebnis kaum aussagekräftig – dann Bedingungen lockern oder mehr/andere Werte nehmen (liquide, schwankungsfreudige: NVDA, AMD, TSLA, META, AMZN, AAPL, MSFT, GOOGL, NFLX, COIN, PLTR, SMCI, QQQ, SPY, IWM, ARKK, MSTR, SHOP, UBER, CRWD).
+- Wähle die beste Variante, auch wenn alle leicht negativ sind, und lass sie live auf Papier laufen – der echte Tag liefert die Daten, die der Backtest nicht hat.
 - Grenzen: max. 20 Werte, Stop-Loss immer gesetzt. Die Budget- und Risikogrenzen aus den Wünschen des Nutzers (Trade-Größe, Tagesverlust) sind verbindlich; ohne solche Angaben höchstens 2 % des Kontos Tagesverlust.
 ${RULE_FORMAT}`;
 
 function backtestTool(alpaca: AlpacaPaper) {
   return tool("backtest", "Regel-JSON über vergangene 1-Minuten-Kerzen testen (IEX). days = Kalendertage zurück (max. 30).", {
-    rules: z.any(), days: z.number().int().min(1).max(30).default(10),
+    rules: z.any(), days: z.number().int().min(1).max(30).default(30),
   }, async (a) => {
     const parsed = Rules.safeParse(a.rules);
     if (!parsed.success) return { content: [{ type: "text" as const, text: `Ungültige Regeln: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}` }] };
@@ -89,7 +93,7 @@ Wünsche/Geschmack des Nutzers: ${prof.goals || "(keine – wähle selbst etwas 
 Bisherige Lehren: ${prof.lessons || "(noch keine)"}
 ${active ? `Aktive Strategie (Version ${active.version}): ${JSON.stringify(active.rules)}` : "Noch keine aktive Strategie."}
 Konto: ${Number(acct.equity).toFixed(0)} $ Spielgeld.
-Prüfe 1–3 Varianten mit backtest und wähle eine. Antworte am Ende NUR mit JSON:
+Prüfe mindestens 3 Varianten aus VERSCHIEDENEN Strategie-Familien mit backtest über 30 Tage und wähle die beste. Antworte am Ende NUR mit JSON:
 {"rules": <vollständiges Regel-JSON>, "idee": "2–4 Sätze: was die Strategie macht und warum du sie heute testest", "lehren": "aktualisierte Liste deiner Lehren (Stichpunkte, max. 15)"}`;
   const raw = await runMiniAgent(config, { system: AUTOPILOT, prompt, tools: [backtestTool(alpaca) as never], maxTurns: 25, label: "intraday-entwurf", light: false });
   const out = parseJsonObject<{ rules?: unknown; idee?: string; lehren?: string }>(raw);
@@ -129,6 +133,7 @@ Konto: ${Number(acct.equity).toFixed(2)} $, heute ${pnlDay >= 0 ? "+" : ""}${pnl
 Realisiert: ${r.total} $ in ${r.roundTrips} Verkäufen, je Wert ${JSON.stringify(r.per)}
 Einstiege heute: ${entries}. Engine-Protokoll mit Begründungen: ${JSON.stringify(log ?? [])}
 Letzte Tage: ${JSON.stringify((last ?? []).map((x) => ({ tag: x.day, pnl: x.pnl_usd, fazit: String(x.summary).slice(0, 300) })))}
+Bewerte die Strategie nicht nur am heutigen Tag: Teste die aktive Version mit backtest über 30 Tage. Verliert sie dort klar, ersetze sie durch die beste von mindestens 3 Varianten aus anderen Strategie-Familien – nicht nur Parameter drehen.
 ${entries === 0 ? "Hinweis: Heute gab es KEINEN Einstieg – die Bedingungen sind vermutlich zu streng oder passen nicht zum Markt. Das ist auch ein Ergebnis; ändere etwas, damit morgen gelernt werden kann." : ""}
 Antworte am Ende NUR mit JSON:
 {"fazit": "3–5 Sätze: Ergebnis in $ und vs. SPY, was funktioniert hat und was nicht, und WARUM",

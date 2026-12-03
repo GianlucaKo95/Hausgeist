@@ -17,7 +17,7 @@ interface Item { title: string; text: string; at: number }
 interface Store { [userId: string]: { pending: Item[]; done: { at: number; text: string }[] } }
 
 /** Titel, die direkt aufs Handy gehen (nicht noch einmal einsortieren) */
-export const DIGEST_TITLES = /für dich zu tun|wrap-up|wichtige mail|paket abholen|problem mit paket/i;
+export const DIGEST_TITLES = /für dich zu tun|wrap-up|wichtige mail|paket abholen|problem mit paket|· antwort$/i;
 
 export class PushDigest {
   private file: string;
