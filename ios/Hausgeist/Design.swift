@@ -165,10 +165,10 @@ struct Persona: Hashable, Identifiable {
     }
 
     /// Wer hat eine Antwort hauptsächlich bearbeitet? (Liste der beteiligten Agenten vom Hausgeist)
+    /// Absender einer Antwort: genau ein Fachagent beteiligt → er; sonst Harvey (so schreibt Harvey auch die Antwort).
     static func lead(of agents: [String]?) -> Persona {
-        guard let agents, !agents.isEmpty else { return harvey }
-        let counts = Dictionary(agents.map { ($0, 1) }, uniquingKeysWith: +)
-        return key(counts.max { $0.value < $1.value }?.key ?? "koordinator")
+        let specialists = Set((agents ?? []).filter { $0 != "koordinator" && $0 != "master" })
+        return specialists.count == 1 ? key(specialists.first!) : harvey
     }
 }
 

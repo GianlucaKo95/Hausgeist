@@ -137,7 +137,7 @@ ${mail.text.slice(0, 3500)}
 --- Ende ---
 
 Erledige jetzt mit deinem Team, was ohne Freigabe geht: Termin/Frist in den Kalender, Erinnerung, Paket verfolgen, Einkaufsliste, Notiz, Nachhaken planen. Antworten bereitet Donna mit request_send_mail vor (geht erst nach Freigabe raus). Zahlen, bestellen oder Unterschreiben nur vorbereiten bzw. zur Freigabe vorlegen.
-Antworte danach ausschließlich in diesen Zeilen (jede höchstens ein Satz):
+Antworte danach ausschließlich in diesen Zeilen (jede höchstens ein Satz, in der Ich-Form, nicht in der dritten Person):
 ERLEDIGT: <was du getan hast>   (beliebig oft, auch keinmal)
 FÜR DICH: <was ${u.name} selbst tun oder entscheiden muss, mit Frist>   (nur wenn wirklich nötig)
 Ist am Ende doch nichts zu tun, antworte nur: NICHTS`;
