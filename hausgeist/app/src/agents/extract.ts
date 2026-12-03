@@ -146,19 +146,29 @@ function normalizeInfo(raw: Record<string, unknown>): DocumentInfo {
     const n = typeof v === "number" ? v : Number(String(v).replace(/[^\d,.-]/g, "").replace(",", "."));
     return Number.isFinite(n) ? Math.round(n) : null;
   };
+  // Datum: JJJJ-MM-TT; „15.12.2026“ oder „15.12.26“ umrechnen, Unlesbares → null (sonst lehnt die Datenbank ab)
+  const day = (v: unknown) => {
+    const t = str(v);
+    if (!t) return null;
+    let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+    m = t.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})/);
+    if (m) return `${m[3].length === 2 ? `20${m[3]}` : m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+    return null;
+  };
   const types = ["invoice", "contract", "appointment", "other"] as const;
   return DocumentInfo.parse({
     document_type: types.find((t) => t === raw.document_type) ?? "other",
     needs_payment: raw.needs_payment === true || raw.needs_payment === "true",
     issuer: str(raw.issuer) ?? "Unbekannt",
     recipient_name: str(raw.recipient_name), invoice_number: str(raw.invoice_number),
-    invoice_date: str(raw.invoice_date), due_date: str(raw.due_date),
+    invoice_date: day(raw.invoice_date), due_date: day(raw.due_date),
     amount_cents: Math.max(0, int(raw.amount_cents) ?? 0),
     currency: str(raw.currency) ?? "EUR",
     iban: str(raw.iban)?.replace(/\s+/g, "") ?? null, bic: str(raw.bic), reference: str(raw.reference),
     category: str(raw.category), suspicious: str(raw.suspicious),
     contract_title: str(raw.contract_title), contract_monthly_cents: int(raw.contract_monthly_cents),
-    contract_start: str(raw.contract_start), contract_end: str(raw.contract_end),
+    contract_start: day(raw.contract_start), contract_end: day(raw.contract_end),
     notice_period_days: int(raw.notice_period_days), auto_renew_months: int(raw.auto_renew_months),
     appointment_title: str(raw.appointment_title), appointment_start: str(raw.appointment_start),
     appointment_end: str(raw.appointment_end), appointment_location: str(raw.appointment_location),

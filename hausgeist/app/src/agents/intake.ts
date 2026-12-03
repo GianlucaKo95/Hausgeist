@@ -139,7 +139,7 @@ export class IntakeAgent {
       notice_period_days: info.notice_period_days, auto_renew_months: info.auto_renew_months,
       owner_id: src.owner?.id ?? null,
     }).select("id").single();
-    if (error) throw error;
+    if (error) throw new Error(`Speichern fehlgeschlagen: ${error.message}${error.details ? ` – ${error.details}` : ""}`);
     const deadline = noticeDeadline(info.contract_end, info.notice_period_days);
     if (deadline) await db().from("deadlines").insert({ contract_id: data.id, title: `Kündigungsfrist ${info.issuer} – ${title}`, due_date: deadline });
     await this.file(sha, src, info, ["Vertrag"]);

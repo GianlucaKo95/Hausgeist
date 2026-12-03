@@ -67,7 +67,7 @@ export function safe<A>(fn: (args: A) => Promise<ToolResult>): (args: A) => Prom
     try {
       return await fn(args);
     } catch (e) {
-      return fail(`Fehler: ${e instanceof Error ? e.message : String(e)}`);
+      return fail(`Fehler: ${errorText(e)}`);
     }
   };
 }
@@ -106,4 +106,16 @@ export async function mailboxFor(ctx: ToolContext, scope: "private" | "business"
   const mb = (await visibleMailboxes(ctx, scope)).find((m) => m.name === name);
   if (!mb) throw new Error(`Postfach "${name}" nicht verfügbar`);
   return mb;
+}
+
+/** Lesbare Fehlermeldung – auch für Datenbankfehler (Objekte mit message/details statt Error). */
+export function errorText(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (e && typeof e === "object") {
+    const o = e as { message?: unknown; details?: unknown; hint?: unknown; code?: unknown };
+    const parts = [o.message, o.details, o.hint].filter((x) => typeof x === "string" && x) as string[];
+    if (parts.length) return `${parts.join(" – ")}${o.code ? ` (${o.code})` : ""}`;
+    try { return JSON.stringify(e).slice(0, 400); } catch { /* egal */ }
+  }
+  return String(e);
 }

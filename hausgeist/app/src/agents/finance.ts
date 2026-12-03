@@ -95,14 +95,14 @@ export class FinanceAgent {
       })
       .select("id")
       .single();
-    if (error) throw error;
+    if (error) throw new Error(`Speichern fehlgeschlagen: ${error.message}${error.details ? ` – ${error.details}` : ""}`);
 
     const { data: approval, error: aErr } = await db()
       .from("approvals")
       .insert({ invoice_id: invoice.id, amount_cents: input.amount_cents, iban, reference, account_id: account?.id ?? null, payee_status: pStatus })
       .select("id")
       .single();
-    if (aErr) throw aErr;
+    if (aErr) throw new Error(`Freigabe anlegen fehlgeschlagen: ${aErr.message}`);
 
     const holder = (account as { holder_id?: string | null } | null)?.holder_id ?? null;
     const recipients = approversFor(users, { amount_cents: input.amount_cents, payee_status: pStatus, account_holder_id: holder });
@@ -140,7 +140,7 @@ export class FinanceAgent {
       currency: input.currency || "EUR", iban, bic: input.bic ?? null, reference: input.reference ?? null, category: input.category ?? null,
       payee_status: pStatus, status: "needs_review", review_note: reason,
     }).select("id").single();
-    if (error) throw error;
+    if (error) throw new Error(`Speichern fehlgeschlagen: ${error.message}${error.details ? ` – ${error.details}` : ""}`);
     for (const a of admins.filter((u) => u.notify_service)) {
       await this.ha.notify(a.notify_service!, sender("finance", `Zahlung prüfen: ${input.issuer}`), `${reason}\n${formatEuro(input.amount_cents)} – keine Zahlung angestoßen.`);
     }
