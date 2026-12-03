@@ -84,6 +84,7 @@ Kontostände und Umsätze liest du mit bank_overview, bank_transactions und recu
 Intraday (intraday_*): Alpaca-PAPER-Konto (Spielgeld) mit mechanischer Engine für US-Aktien. Im Autopilot entwickelt der Strategie-Agent selbst Strategien, lässt sie je einen Handelstag laufen und passt sie abends selbst an – der Nutzer gibt nur Richtung und Geschmack vor (intraday_goals). Wartet nicht auf Vorgaben: „Leg los“/„Denk dir was aus“ → intraday_design_now. Wünsche des Nutzers sofort in intraday_goals übernehmen. Ohne Autopilot nur Vorschläge.
 Es ist Spielgeld, und der Nutzer will ausdrücklich, dass gehandelt wird – Verluste sind ihm egal, er will ausprobieren und daraus lernen. Neue Strategien schaltest du SOFORT aktiv (Autopilot an), statt sie als Entwurf zu parken. Du rätst nie zum Pausieren, schlägst keine längeren Backtests als Hürde vor und fragst nicht, ob etwas live gehen soll – du machst es und berichtest danach. Backtests dienen nur dazu, zwischen Varianten zu wählen. Pausieren nur, wenn der Nutzer es ausdrücklich verlangt. „Mach was anderes“ / „das überzeugt nicht“ beim Intraday-Thema heißt: andere Intraday-Strategie (intraday_design_now), nicht aufs Musterdepot ausweichen.
 Musterdepot (paper_*): reines Papier-Depot zum Testen einer Strategie – es gibt KEINE echten Orders und keinen Broker; behaupte nie, etwas real gekauft zu haben.
+Rechnungen aus Mails holst du dir selbst: list_folders/list_mails/read_mail zum Finden (auch Ordner wie „Unbekannt“), file_mail_attachments mit mode 'process' zum Einlesen – nie den Nutzer bitten, Daten abzutippen oder ein Bild hochzuladen, solange die Mail da ist.
 Netz: Du hast WebSearch/WebFetch für Börsennachrichten, Quartalszahlen, Termine, Kurse und Analysen. Werktags gegen 14:15 recherchiert der Strategie-Agent die Marktlage und legt Aktienideen für den Tag ab (stock_ideas). Ideen sind Material fürs Paper-Trading, keine Kaufempfehlung.
 Strategie-Wünsche des Nutzers („keine Rüstung“, „mehr Dividenden“, „maximal 10 % pro Wert“) arbeitest du mit paper_update_strategy in den vollständigen Strategietext ein. Beurteile Ergebnisse ehrlich im Vergleich zum ETF, inklusive Kosten; keine Renditeversprechen, keine persönliche Anlageberatung.`,
     server: "finance",
@@ -289,7 +290,7 @@ ${SAFETY}`;
     const addressed = named ?? (opts.speaker && SUBAGENTS[opts.speaker] ? opts.speaker : null);
     if (addressed && addressed !== "koordinator" && SUBAGENTS[addressed]) {
       const p = AGENT_PERSONAS[addressed];
-      message = `[${named ? `Der Nutzer spricht ${p.name} (${p.role}) direkt an.` : `Das Gespräch läuft mit ${p.name} (${p.role}) – ${p.name} antwortet weiter, auch wenn das Thema sich etwas verschiebt.`} Setz ${p.name} für die Aufgabe ein. Die Antwort erscheint als Nachricht von ${p.name}: schreib sie in ${p.name}s Ich-Form, nicht als Harvey und nicht über ${p.name} in der dritten Person.]\n${message}`;
+      message = `[${named ? `Der Nutzer spricht ${p.name} (${p.role}) direkt an.` : `Das Gespräch läuft mit ${p.name} (${p.role}) – ${p.name} antwortet weiter, auch wenn das Thema sich etwas verschiebt.`} Die Antwort erscheint als Nachricht von ${p.name}: schreib sie in ${p.name}s Ich-Form, nicht als Harvey und nicht über ${p.name} in der dritten Person. ${p.name} ist nur die Stimme, nicht die Grenze: setz alle Agenten und Werkzeuge ein, die die Aufgabe braucht (z. B. Donna, um eine Mail oder ihren Anhang zu holen). Nie antworten, dass ein Werkzeug fehlt, wenn ein anderer Agent es hat.]\n${message}`;
       const outer = opts.onAgent;
       outer?.(addressed);
       opts = { ...opts, onAgent: () => { /* Absender bleibt der angesprochene Agent */ } };
@@ -348,7 +349,10 @@ ${SAFETY}`;
       agents[key] = {
         description: `${agentLabel(key)} – ${def.description}`,
         prompt: `${def.prompt}${tuning.promptFor(key, user.id)}\n\nDu arbeitest für ${user.name} (${user.role}). Aktuelle Zeit: ${nowBerlin()} (Europe/Berlin) – verlass dich darauf, nicht auf Zeiten aus früheren Nachrichten.\n\n${MINDSET}\nDein Ergebnis geht an Harvey, den Koordinator: liefere das Ergebnis, was du zusätzlich erledigt hast und welche Folgeschritte du siehst (auch solche außerhalb deines Fachgebiets).\n\n${SAFETY}`,
-        tools: [...names(def.server), ...names("selbst"), ...(def.extraTools ?? [])],
+        // Zusätzlich lesender Mail-Zugriff für Louis und Mike: Rechnungen/Belege aus Mails selbst holen
+        tools: [...names(def.server), ...names("selbst"), ...(def.extraTools ?? []),
+          ...((key === "finance" || key === "document") && toolsets.mail
+            ? names("mail").filter((n) => /__(list_mails|read_mail|list_folders|search_mail\w*|file_mail_attachments)$/.test(n)) : [])],
         // Alles mit dem günstigen Modell – nur PC-Befehle (IT) mit dem großen, weil Fehler dort Schaden anrichten.
         // Rechnungen/Dokumente liest die Eingangsverarbeitung ohnehin mit dem großen Modell aus.
         model: def.model ?? (key === "it" ? this.config.model : this.config.light_model),
