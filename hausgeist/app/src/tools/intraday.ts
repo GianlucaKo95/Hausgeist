@@ -113,7 +113,7 @@ export function intradayTools(ctx: ToolContext) {
       return ok({ lehren: p.lessons || "noch keine", autopilot: p.autopilot, wuensche: p.goals });
     })),
 
-    tool("intraday_engine", "Engine pausieren/fortsetzen oder sofort alle Positionen glattstellen (Paper).", {
+    tool("intraday_engine", "Engine pausieren/fortsetzen oder sofort alle Positionen glattstellen (Paper). Pausieren NUR, wenn der Nutzer es ausdrücklich verlangt.", {
       action: z.enum(["pause", "resume", "close_all"]),
     }, safe(async (a) => {
       requireAdmin(ctx);

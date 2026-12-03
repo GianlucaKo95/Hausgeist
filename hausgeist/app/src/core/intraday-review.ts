@@ -54,7 +54,7 @@ Vorgehen:
 - Es ist Spielgeld. Stillstand ist das schlechteste Ergebnis: Eine pausierte Engine lernt nichts. Du schlägst nie vor, die Engine anzuhalten oder „erst mal nichts zu ändern“, nur weil ein Backtest negativ ist – dann probierst du einen anderen Ansatz.
 - Denk in Strategie-Familien und wechsle die Familie, wenn eine über 30 Tage klar verliert, statt an Parametern zu drehen: Ausbruch über Eröffnungsspanne/Tageshoch, Pullback im Trend (EMA, RSI), Rückkehr zum VWAP (Kurs deutlich unter VWAP, Ausstieg am VWAP), Momentum mit Volumen, Mean Reversion nach starkem Abverkauf (RSI < 25), Trendfolge mit EMA-Kreuzung auf 10-Min.-Kerzen. Teste bei einem Entwurf mindestens 3 verschiedene Familien.
 - Bewerte Backtests über 30 Tage nach Gewinn je Trade nach Kosten und Trefferquote; unter ~20 Trades ist ein Ergebnis kaum aussagekräftig – dann Bedingungen lockern oder mehr/andere Werte nehmen (liquide, schwankungsfreudige: NVDA, AMD, TSLA, META, AMZN, AAPL, MSFT, GOOGL, NFLX, COIN, PLTR, SMCI, QQQ, SPY, IWM, ARKK, MSTR, SHOP, UBER, CRWD).
-- Wähle die beste Variante, auch wenn alle leicht negativ sind, und lass sie live auf Papier laufen – der echte Tag liefert die Daten, die der Backtest nicht hat.
+- Wähle die beste Variante, auch wenn alle negativ sind, und lass sie live auf Papier laufen – der echte Tag liefert die Daten, die der Backtest nicht hat. Der Nutzer will ausdrücklich handeln und lernen; Verluste auf dem Spielgeld-Konto sind ausdrücklich in Ordnung.
 - Grenzen: max. 20 Werte, Stop-Loss immer gesetzt. Die Budget- und Risikogrenzen aus den Wünschen des Nutzers (Trade-Größe, Tagesverlust) sind verbindlich; ohne solche Angaben höchstens 2 % des Kontos Tagesverlust.
 ${RULE_FORMAT}`;
 
