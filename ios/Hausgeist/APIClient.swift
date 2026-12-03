@@ -91,17 +91,17 @@ struct APIClient {
     }
 
     /// Startet eine Anfrage als Auftrag auf dem Pi. Kommt die Antwort innerhalb von 25 s, ist sie gleich dabei.
-    func chatStart(_ message: String, attachments: [ChatAttachment] = []) async throws -> (reply: String?, jobId: String?, agents: [String]) {
-        if AppConfig.isDemo { return (DemoData.reply, nil, ["document"]) }
+    func chatStart(_ message: String, attachments: [ChatAttachment] = []) async throws -> (reply: String?, jobId: String?, agents: [String], mergedInto: String?) {
+        if AppConfig.isDemo { return (DemoData.reply, nil, ["document"], nil) }
         struct File: Encodable { let name: String; let mime: String; let data: String }
         struct Body: Encodable { let message: String; let attachments: [File]; let async: Bool; let conversation_id: String? }
-        struct R: Decodable { let reply: String?; let job_id: String?; let conversation_id: String?; let agents: [String]? }
+        struct R: Decodable { let reply: String?; let job_id: String?; let conversation_id: String?; let agents: [String]?; let merged: Bool? }
         let body = Body(message: message, attachments: attachments.map {
             File(name: $0.name, mime: $0.mime, data: $0.data.base64EncodedString())
         }, async: true, conversation_id: UserDefaults.standard.string(forKey: "conversationId"))
         let r: R = try await request("api/chat", method: "POST", body: body)
         if let c = r.conversation_id { UserDefaults.standard.set(c, forKey: "conversationId") }
-        return (r.reply, r.job_id, r.agents ?? [])
+        return (r.reply, r.job_id, r.agents ?? [], r.merged == true ? r.conversation_id : nil)
     }
 
     struct ChatJobStatus: Decodable { let status: String; let reply: String?; let error: String?; let agents: [String]? }

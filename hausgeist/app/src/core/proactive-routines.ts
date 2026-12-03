@@ -91,20 +91,16 @@ export class ProactiveRoutines {
       if (existingConv) await this.convs.remove(existingConv.id, u.id).catch(() => undefined);
       return false;
     }
-    let convId = existingConv?.id;
-    if (!convId) {
-      const c = await this.convs.createFor(u.id);
-      await this.convs.add(c, "ghost", text);
-      void this.convs.autoTitle(c, this.config, [], true).catch(() => undefined);
-      convId = c.id;
-    }
+    // Kein eigenes Gespräch mehr: Die Mitteilung wird – falls sie überhaupt rausgeht – im Gespräch zum selben Thema abgelegt.
+    if (existingConv) await this.convs.remove(existingConv.id, u.id).catch(() => undefined);
+    const convId: string | undefined = undefined;
     const hint = this.hub.record({ user_id: u.id, kind, key, text, conv_id: convId });
     const plain = text.replace(/[*_#`>]/g, "").replace(/\s+/g, " ");
     if (u.notify_service) {
       await this.ha.notify(u.notify_service, sender(agentForHint(kind)), plain.length > 220 ? `${plain.slice(0, 217)}…` : plain, [
         { action: `${FEEDBACK_YES}${hint.id}`, title: "Hilfreich" },
         { action: `${FEEDBACK_NO}${hint.id}`, title: "Nicht nötig" },
-      ], `conv:${convId}`).catch((e) => log.warn(`Mitteilung an ${u.name} fehlgeschlagen`, e));
+      ]).catch((e) => log.warn(`Mitteilung an ${u.name} fehlgeschlagen`, e));
     }
     await audit({ agent: "routine", action: "proactive", level: 0, result: kind, user_id: u.id, detail: { key: key.slice(0, 120) } });
     return true;
@@ -137,6 +133,7 @@ Für Termine mit Ort brauchst du keine Losfahr-Erinnerung anzulegen und keine Fa
 Was eine Freigabe braucht (Mail senden, bestellen, zahlen, Termine anderer), bereitest du vollständig vor und legst es zur Freigabe vor – dann reicht ${u.name} ein Tippen.
 Melde dich nur, wenn du etwas erledigt oder vorbereitet hast oder ${u.name} etwas wissen/entscheiden muss, das neu und relevant ist – keine Zusammenfassungen, kein Small Talk.
 Dann: eine kurze, direkte Nachricht (2–4 Sätze): zuerst was du erledigt hast („Erledigt: …“), dann was auf ${u.name} wartet (Freigabe oder eine einzige klare Frage mit Empfehlung).
+Nur EIN Thema pro Mitteilung – nie Aktien und Kalender (o. Ä.) in einer Nachricht mischen; das Wichtigste gewinnt, der Rest kommt in einer späteren Runde.
 Letzte Zeile: [art: stichwort] – ein Wort für die Art des Hinweises (z. B. termin, wetter, frist, rechnung, mail, auto, einkauf, haus, nachhaken).
 Gibt es nichts, das sich wirklich lohnt, antworte ausschließlich mit: NICHTS`;
       let conv: Awaited<ReturnType<Conversations["createFor"]>> | null = null;

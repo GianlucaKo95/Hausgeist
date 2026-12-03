@@ -22,7 +22,7 @@ export class Conversations {
   private current(): Record<string, string> {
     try { return existsSync(this.currentPath) ? JSON.parse(readFileSync(this.currentPath, "utf8")) : {}; } catch { return {}; }
   }
-  private setCurrent(userId: string, convId: string | null): void {
+  setCurrent(userId: string, convId: string | null): void {
     const c = this.current();
     if (convId) c[userId] = convId; else delete c[userId];
     writeFileSync(this.currentPath, JSON.stringify(c));

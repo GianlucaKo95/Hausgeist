@@ -483,6 +483,8 @@ struct ChatView: View {
         defer { UIApplication.shared.endBackgroundTask(bg) }
         do {
             let r = try await APIClient(auth: auth).chatStart(text, attachments: files)
+            // Thema gab es schon: im bestehenden Gespräch weiter (bisherigen Verlauf laden)
+            if let existing = r.mergedInto { await openConversation(existing) }
             if let reply = r.reply {
                 await show(reply, agents: r.agents)
             } else if let id = r.jobId {

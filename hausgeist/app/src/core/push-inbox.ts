@@ -5,6 +5,7 @@ import { AGENT_PERSONAS, agentLabel } from "./agent-names.js";
 import { db } from "./db.js";
 import { isoDay } from "./time.js";
 import { logger } from "./log.js";
+import type { TopicRouter } from "./topic-router.js";
 
 const log = logger("mitteilungen");
 
@@ -47,25 +48,29 @@ export class PushInbox {
     try { this.map = JSON.parse(readFileSync(this.file, "utf8")); } catch { this.map = {}; }
   }
 
-  /** Liefert die Gesprächs-ID, in der die Mitteilung jetzt steht. */
+  router?: TopicRouter;
+
+  /** Liefert die Gesprächs-ID, in der die Mitteilung jetzt steht – im Gespräch zum selben Thema. */
   async file_(userId: string, title: string, message: string): Promise<string | null> {
     try {
       // „Louis · Zahlung: Stadtwerke“ → Agent Louis, Anlass „Zahlung: Stadtwerke“
       const [head, ...rest] = title.split(" · ");
       const key = Object.entries(AGENT_PERSONAS).find(([, p]) => p.name === head)?.[0] ?? "koordinator";
       const topic = rest.join(" · ") || (key === "koordinator" && head !== AGENT_PERSONAS.koordinator.name ? head : "");
-      const day = isoDay(new Date());
-      const slot = `${userId}|${key}|${day}`;
-      let conv = this.map[slot] ? await this.convs.get(this.map[slot], userId) : null;
-      if (!conv) {
-        conv = await this.convs.createFor(userId);
-        const name = AGENT_PERSONAS[key]?.name ?? "Harvey";
-        await db().from("conversations").update({ title: `${name} · Mitteilungen`, titled: true, category: agentLabel(key) }).eq("id", conv.id);
-        this.map = Object.fromEntries(Object.entries(this.map).filter(([k]) => k.endsWith(day))); // alte Tage vergessen
-        this.map[slot] = conv.id;
-        writeFileSync(this.file, JSON.stringify(this.map));
+      let conv;
+      if (this.router) conv = await this.router.route(userId, key, topic, message);
+      else {
+        const day = isoDay(new Date());
+        const slot = `${userId}|${key}|${day}`;
+        conv = this.map[slot] ? await this.convs.get(this.map[slot], userId) : null;
+        if (!conv) {
+          conv = await this.convs.createFor(userId);
+          await db().from("conversations").update({ title: `${AGENT_PERSONAS[key]?.name ?? "Harvey"} · Mitteilungen`, titled: true, category: agentLabel(key) }).eq("id", conv.id);
+          this.map[slot] = conv.id;
+          writeFileSync(this.file, JSON.stringify(this.map));
+        }
       }
-      await this.convs.add(conv, "ghost", topic ? `**${topic}**\n${message}` : message);
+      await this.convs.add(conv, "ghost", topic && !/^(für dich zu tun|wichtige mail)$/i.test(topic) ? `**${topic}**\n${message}` : message);
       return conv.id;
     } catch (e) {
       log.warn("Mitteilung nicht im Verlauf abgelegt", e);

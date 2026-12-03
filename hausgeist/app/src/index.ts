@@ -1,3 +1,4 @@
+import { topicRouter } from "./core/topic-router.js";
 import { Parcels } from "./core/parcels.js";
 import { MailWorker } from "./core/mail-worker.js";
 import { PushDigest, DIGEST_TITLES } from "./core/push-digest.js";
@@ -58,8 +59,9 @@ async function main() {
   if (apns.enabled) {
     enableAppPush(true);
     const inbox = new PushInbox(config.dataDir);
+    inbox.router = topicRouter(config);
     // Nur aufs Handy, wobei man selbst etwas tun muss; Erledigtes kommt abends als Wrap-up (core/push-digest.ts)
-    const appSend = async (userId: string, title: string, message: string, acts: { action: string; title: string }[], tag?: string): Promise<boolean> => {
+    const appSend = async (userId: string, title: string, message: string, acts: { action: string; title: string }[], tag?: string, forceDirect = false): Promise<boolean> => {
       // Dieselbe Mitteilung nicht immer wieder (12 Std.)
       if (!acts.length && inbox.isDuplicate(userId, title, message)) {
         log.info(`Mitteilung „${title}“ an ${userId.slice(0, 8)} übersprungen – gleicher Inhalt schon gesendet`);
@@ -70,7 +72,7 @@ async function main() {
       // Hat die Person diese Art zweimal „Nicht nötig“ genannt (und nie „Hilfreich“), nur noch im Verlauf ablegen
       const muted = !acts.length && !critical && proactive.suppressed(userId, kind);
       const realActs = acts.filter((a) => !a.action.startsWith(FEEDBACK_YES) && !a.action.startsWith(FEEDBACK_NO));
-      const direct = realActs.length > 0 || critical || DIGEST_TITLES.test(title) || /wartet auf dich|freigabe/i.test(title);
+      const direct = forceDirect || realActs.length > 0 || critical || DIGEST_TITLES.test(title) || /wartet auf dich|freigabe/i.test(title);
       if (!direct && digest) {
         digest.hold(userId, title, message);
         log.info(`Mitteilung „${title}“ zurückgehalten – wird einsortiert (zu tun / Wrap-up / verworfen)`);
@@ -91,7 +93,7 @@ async function main() {
       log.info(`Mitteilung „${title}“ an ${userId.slice(0, 8)}`);
       return apns.notifyUser(userId, title, message, acts, tag);
     };
-    digest = new PushDigest(config, (u, t, m) => appSend(u, t, m, []));
+    digest = new PushDigest(config, (u, t, m, d) => appSend(u, t, m, [], undefined, d));
     digest.start();
     ha.setAppSender(appSend);
     log.info("Push über die Hausgeist-App aktiv");

@@ -1,3 +1,5 @@
+import { topicRouter } from "./topic-router.js";
+import { addressedAgent } from "./agent-names.js";
 import { publishAvatar } from "./avatar-hosting.js";
 import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -253,8 +255,22 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
         }
         if (!message && attachments.length === 0) return json(res, 400, { error: "message fehlt" });
         // Gesprächsverlauf: Nachricht ins gewünschte bzw. aktuelle Gespräch, Antwort ebenso.
-        const conv = await conversations.resolve(user.id, typeof body.conversation_id === "string" ? body.conversation_id : null,
+        let conv = await conversations.resolve(user.id, typeof body.conversation_id === "string" ? body.conversation_id : null,
           () => master.takeLegacySession(user.id));
+        // Neuer Chat zu einem Thema, das es schon gibt (z. B. Aktien)? Dann im bestehenden Gespräch weiter.
+        let merged = false;
+        if (message) {
+          const { count } = await db().from("conversation_messages").select("id", { count: "exact", head: true }).eq("conversation_id", conv.id);
+          if (!count) {
+            const hit = await topicRouter(config).match(user.id, addressedAgent(message) ?? "koordinator", "", message, { exclude: conv.id, strict: true }).catch(() => null);
+            if (hit) {
+              await conversations.remove(conv.id, user.id).catch(() => undefined);
+              conv = hit;
+              conversations.setCurrent(user.id, hit.id);
+              merged = true;
+            }
+          }
+        }
         const shown = [message, ...attachments.map((a) => `📎 ${a.name}`)].filter(Boolean).join("\n");
         await conversations.add(conv, "me", shown);
         // Ältere Gespräche nicht samt aller Werkzeug-Ausgaben fortsetzen (teuer), sondern mit kurzem Textverlauf neu beginnen
@@ -290,11 +306,11 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
           const job = jobs.start(user.id, work, agentsUsed);
           streamJob = job;
           // Sprachchat: sofort die Auftrags-ID, der Text kommt über /stream
-          if (streaming) return json(res, 200, { pending: true, job_id: job.id, conversation_id: conv.id });
+          if (streaming) return json(res, 200, { pending: true, job_id: job.id, conversation_id: conv.id, merged });
           const done = await jobs.wait(job.id, user.id, 25_000);
-          if (done && done.status === "done") return json(res, 200, { reply: done.reply, job_id: job.id, conversation_id: conv.id, agents: agentsUsed });
-          if (done && done.status === "error") return json(res, 500, { error: done.error, job_id: job.id, conversation_id: conv.id });
-          return json(res, 200, { pending: true, job_id: job.id, conversation_id: conv.id });
+          if (done && done.status === "done") return json(res, 200, { reply: done.reply, job_id: job.id, conversation_id: conv.id, merged, agents: agentsUsed });
+          if (done && done.status === "error") return json(res, 500, { error: done.error, job_id: job.id, conversation_id: conv.id, merged });
+          return json(res, 200, { pending: true, job_id: job.id, conversation_id: conv.id, merged });
         }
 
         // Siri & Co. können nicht lange warten: nach 20 s kommt die Antwort per Mitteilung.

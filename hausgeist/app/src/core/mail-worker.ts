@@ -150,12 +150,13 @@ Ist am Ende doch nichts zu tun, antworte nur: NICHTS`;
     }
     const done = [...reply.matchAll(/^\s*ERLEDIGT:\s*(.+)$/gim)].map((m) => m[1].trim());
     const todo = [...reply.matchAll(/^\s*FÜR DICH:\s*(.+)$/gim)].map((m) => m[1].trim());
-    if (!done.length && !todo.length) { await this.convs.remove(conv.id, u.id).catch(() => undefined); return; }
-    await this.convs.add(conv, "ghost", [...done.map((d) => `✓ ${d}`), ...todo.map((x) => `→ ${x}`)].join("\n") + `\n\n(Mail: ${mail.from} – „${mail.subject}“)`);
-    void db().from("conversations").update({ title: `Mail: ${mail.subject.slice(0, 50)}`, titled: true }).eq("id", conv.id);
+    await this.convs.remove(conv.id, u.id).catch(() => undefined);
+    if (!done.length && !todo.length) return;
     for (const d of done) this.digest()?.addDone(u.id, d);
+    // Ins Gespräch zum Thema (z. B. bestehender Chat zur Steuer, zum Paket …); die Mitteilung legt es dort ab
     if (todo.length && u.notify_service) {
-      await this.ha.notify(u.notify_service, sender("communication", "Für dich zu tun"), todo.join("\n").slice(0, 1200), [], `conv:${conv.id}`);
+      const text = [...todo.map((x) => `→ ${x}`), ...done.map((d) => `✓ ${d}`)].join("\n") + `\n\n(Mail: ${mail.from} – „${mail.subject}“)`;
+      await this.ha.notify(u.notify_service, sender("communication", `Für dich zu tun – ${mail.subject.slice(0, 50)}`), text.slice(0, 1400));
     }
   }
 }
