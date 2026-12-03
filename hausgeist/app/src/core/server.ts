@@ -138,6 +138,8 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
   setTimeout(() => void conversations.backfillTitles(config).catch(() => undefined), 60_000);
   const memory = new LongMemory(config);
   listUsers().then((u) => memory.backfill(u)).catch(() => undefined);
+  /** Gesprächspartner je Gespräch (Agent, der zuletzt allein geantwortet hat) */
+  const convSpeaker = new Map<string, string>();
   const jobs = new ChatJobs(async (job) => {
     const target = (await listUsers()).find((u) => u.id === job.userId);
     if (!target?.notify_service) return;
@@ -266,11 +268,15 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
           history: () => conversations.historyText(conv.id),
         }, {
           voice: body.voice === true,
+          speaker: convSpeaker.get(conv.id),
           onAgent: (a) => agentsUsed.push(a),
           onText: streaming ? (d) => { if (streamJob) jobs.pushText(streamJob.id, d); } : undefined,
         }).then(
           async (reply) => {
             await conversations.add(conv, "ghost", reply).catch(() => undefined);
+            // Wer hat geantwortet? Genau ein Fachagent → er bleibt im Gespräch; sonst Harvey
+            const spec = [...new Set(agentsUsed.filter((a) => a !== "koordinator"))];
+            if (spec.length === 1) convSpeaker.set(conv.id, spec[0]); else convSpeaker.delete(conv.id);
             // Langzeitgedächtnis im Hintergrund – gilt danach in jedem Gespräch
             memory.learn(user.id, user.name, message, reply, conv.id);
             void conversations.autoTitle(conv, config, agentsUsed).catch(() => undefined);

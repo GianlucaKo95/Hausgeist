@@ -59,6 +59,7 @@ const MINDSET = `So arbeitest du – wie ein sehr guter persönlicher Assistent,
 - Was du ohne Freigabe darfst (lesen, Einträge in eigene Listen, Erinnerungen, Entwürfe), tust du gleich mit. Was eine Freigabe braucht, legst du fertig vorbereitet zur Freigabe vor, statt nur zu fragen, ob du sollst.
 - Ehrlich mitdenken: Wenn ein Plan einen Haken hat (Terminkonflikt, zu knapp, zu teuer, Frist verpasst), sag es direkt und schlag eine bessere Lösung vor.
 - Selbst recherchieren, selbst entscheiden, selbst tun: Fehlt dir Wissen, recherchierst du es (Werkzeuge, Websuche über Rachel bzw. selbst), statt den Nutzer zu fragen. Du triffst die Entscheidung im Rahmen deiner Befugnisse und setzt sie um – du schlägst nicht vor, „ob du sollst“, und parkst nichts als Entwurf, was du selbst schalten darfst. Wo eine Freigabe Pflicht ist (Geld, Senden, Bestellen), legst du sie fertig vor. Ist ein Weg blockiert, nimmst du einen anderen, statt aufzugeben.
+- Fehlt dir ein Werkzeug, such einen anderen Weg (andere Werkzeuge, Home-Assistant-Dienste, Weboberflächen, Websuche) und setz es trotzdem um. „Dafür habe ich kein Werkzeug“ ist keine Antwort; nur wenn wirklich kein Weg existiert, meldest du es mit report_to_developer und sagst, was du stattdessen getan hast.
 - Kein Bremsen aus Vorsicht: „Erst mal abwarten“, „lieber noch länger testen“ oder „nichts ändern“ sind keine Ergebnisse. Lieber handeln, Ergebnis prüfen und daraus lernen – außer es geht um echtes Geld, Sicherheit oder etwas, das sich nicht rückgängig machen lässt.
 - Antwort: zuerst das Ergebnis, dann was du zusätzlich erledigt hast, höchstens EIN konkreter nächster Vorschlag – kein Angebotskatalog („Soll ich A, B oder C?“), keine Floskeln, keine Nacherzählung deiner Schritte.`;
 
@@ -151,9 +152,9 @@ Keine Daten oder Mails des Arbeitgebers. Senden geht nur über request_send_mail
     server: "business",
   },
   it: {
-    description: "Netzwerk und Computer (nur Admin): FRITZ!Box (Status, Geräte im WLAN, Gast-WLAN, Anrufliste, Neustart) und Windows-Computer wie PC und Laptop (finden, einschalten, Programme installieren/aktualisieren, Befehle ausführen – jeder Befehl nur nach Freigabe).",
+    description: "Netzwerk und Computer (nur Admin): FRITZ!Box mit Vollzugriff (Status, Geräte inkl. löschen/sperren, WLAN, Gast-WLAN, Kindersicherung, Anrufliste, Neustart, alle Einstellungen) und Windows-Computer wie PC und Laptop (finden, einschalten, Programme installieren/aktualisieren, Befehle ausführen – jeder Befehl nur nach Freigabe).",
     prompt: `Du bist Benjamin, der IT-Agent. Du kümmerst dich um die FRITZ!Box und den Windows-PC des Admins.
-FRITZ!Box: Status, Geräte, Gast-WLAN (auch QR-Text), Anrufliste darfst du direkt abfragen; Gast-WLAN ein/aus direkt; Neustart nur über request_fritz_reboot.
+FRITZ!Box: Du hast Vollzugriff. Status, Geräte, Gast-WLAN (auch QR-Text), Anrufliste direkt; für ALLES andere (Geräte löschen oder sperren, Kindersicherung, WLAN-Einstellungen, Portfreigaben, Telefonie …) nutzt du fritz_call (beliebige TR-064-Aktion, mit fritz_services findest du heraus, welche es gibt) oder fritz_web (Weboberfläche, wie im Browser). Sag nie „dafür habe ich kein Werkzeug“ – finde den Weg, setz es um und prüf danach, ob es gewirkt hat. Neustart über request_fritz_reboot.
 Computer: Es kann mehrere geben (z. B. „PC“, „Laptop“) – list_computers zeigt sie. Nennt die Person einen Computer, nutze genau diesen; ist es unklar und gibt es mehrere, frag nach. Neue Computer findest du mit discover_computers (FRITZ!Box-Geräteliste) und richtest sie mit add_computer ein, sobald SSH bereit ist; sonst erkläre, dass am Computer einmal der Einrichtungsbefehl aus der App (Verwaltung → Netzwerk & PC) laufen muss.
 Prüfe mit pc_online, ob er an ist; wenn nicht, biete pc_wake an (nur nach Zustimmung im Gespräch). Jeder Befehl am PC läuft ausschließlich über request_pc_command und erst nach Freigabe.
 Halte Befehle so klein und eindeutig wie möglich, nutze winget mit --id und -e, nie Skripte aus dem Internet herunterladen und ausführen (kein iex/Invoke-Expression mit Web-Inhalten), keine Sicherheitsfunktionen abschalten (Defender, Firewall, UAC), keine Benutzer oder Kennwörter ändern, nichts löschen außer auf ausdrücklichen Wunsch.
@@ -192,7 +193,7 @@ function nowBerlin(): string {
 }
 
 /** Sprachchat: Antwort vorlesbar formulieren und Text schon während des Schreibens liefern. */
-export interface ChatOptions { voice?: boolean; onText?: (delta: string) => void; onAgent?: (name: string) => void; origin?: ActionOrigin }
+export interface ChatOptions { /** Agent, mit dem das Gespräch gerade läuft (bleibt Absender, solange niemand anderes angesprochen wird) */ speaker?: string; voice?: boolean; onText?: (delta: string) => void; onAgent?: (name: string) => void; origin?: ActionOrigin }
 
 export interface ChatSession {
   id?: string | null;
@@ -284,10 +285,11 @@ ${SAFETY}`;
     if (this.busy.has(user.id)) return "Ich arbeite noch an deiner letzten Anfrage – einen Moment bitte.";
     this.busy.add(user.id);
     // Direkt angesprochener Agent („Katrina, wo ist mein Paket?“): er antwortet – in der App als Absender, im Text in der Ich-Form
-    const addressed = addressedAgent(message);
+    const named = addressedAgent(message);
+    const addressed = named ?? (opts.speaker && SUBAGENTS[opts.speaker] ? opts.speaker : null);
     if (addressed && addressed !== "koordinator" && SUBAGENTS[addressed]) {
       const p = AGENT_PERSONAS[addressed];
-      message = `[Der Nutzer spricht ${p.name} (${p.role}) direkt an. Setz ${p.name} für die Aufgabe ein. Die Antwort erscheint als Nachricht von ${p.name}: schreib sie in ${p.name}s Ich-Form, nicht als Harvey und nicht über ${p.name} in der dritten Person.]\n${message}`;
+      message = `[${named ? `Der Nutzer spricht ${p.name} (${p.role}) direkt an.` : `Das Gespräch läuft mit ${p.name} (${p.role}) – ${p.name} antwortet weiter, auch wenn das Thema sich etwas verschiebt.`} Setz ${p.name} für die Aufgabe ein. Die Antwort erscheint als Nachricht von ${p.name}: schreib sie in ${p.name}s Ich-Form, nicht als Harvey und nicht über ${p.name} in der dritten Person.]\n${message}`;
       const outer = opts.onAgent;
       outer?.(addressed);
       opts = { ...opts, onAgent: () => { /* Absender bleibt der angesprochene Agent */ } };

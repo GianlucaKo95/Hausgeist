@@ -204,6 +204,79 @@ export class FritzBox {
     });
   }
 
+  // ── Vollzugriff ─────────────────────────────────────────────────────────
+
+  /** Alle TR-064-Dienste mit ihren Aktionen (aus den SCPD-Beschreibungen). */
+  async listServices(filter?: string): Promise<{ service: string; actions: string[] }[]> {
+    const res = await fetch(`${this.base}/tr64desc.xml`, { signal: AbortSignal.timeout(8000) });
+    const xml = await res.text();
+    const out: { service: string; actions: string[] }[] = [];
+    for (const sv of xmlItems(xml, "service")) {
+      const type = xmlValue(sv, "serviceType"), scpd = xmlValue(sv, "SCPDURL");
+      if (!type || (filter && !type.toLowerCase().includes(filter.toLowerCase()))) continue;
+      let actions: string[] = [];
+      if (scpd) {
+        try {
+          const d = await (await fetch(`${this.base}${scpd}`, { signal: AbortSignal.timeout(8000) })).text();
+          actions = xmlItems(d, "action").map((a) => {
+            const name = xmlValue(a, "name") ?? "?";
+            const ins = xmlItems(a, "argument").filter((x) => xmlValue(x, "direction") === "in").map((x) => xmlValue(x, "name"));
+            return ins.length ? `${name}(${ins.join(", ")})` : name;
+          });
+        } catch { /* egal */ }
+      }
+      out.push({ service: type, actions });
+    }
+    return out;
+  }
+
+  /** Beliebige TR-064-Aktion; Antwortfelder als Objekt. */
+  async call(servicePrefix: string, action: string, args: Record<string, string> = {}): Promise<Record<string, string>> {
+    const xml = await this.soap(await this.findService(servicePrefix), action, args);
+    const body = xml.match(/<u:\w+Response[^>]*>([\s\S]*?)<\/u:\w+Response>/)?.[1] ?? "";
+    const out: Record<string, string> = {};
+    for (const m of body.matchAll(/<(\w+)>([\s\S]*?)<\/\1>/g)) out[m[1]] = m[2].slice(0, 4000);
+    return out;
+  }
+
+  private sid: { id: string; at: number } | null = null;
+
+  /** Anmeldung an der Weboberfläche (für Dinge, die TR-064 nicht kann). */
+  private async webSid(): Promise<string> {
+    if (this.sid && Date.now() - this.sid.at < 10 * 60_000) return this.sid.id;
+    const host = `http://${this.config.fritzbox.host || "fritz.box"}`;
+    const ch = await (await fetch(`${host}/login_sid.lua?version=2`, { signal: AbortSignal.timeout(8000) })).text();
+    const challenge = xmlValue(ch, "Challenge") ?? "";
+    const { createHash, pbkdf2Sync } = await import("node:crypto");
+    let response: string;
+    if (challenge.startsWith("2$")) {
+      const [, i1, s1, i2, s2] = challenge.split("$");
+      const h1 = pbkdf2Sync(this.config.fritzbox.password, Buffer.from(s1, "hex"), Number(i1), 32, "sha256");
+      const h2 = pbkdf2Sync(h1, Buffer.from(s2, "hex"), Number(i2), 32, "sha256");
+      response = `${s2}$${h2.toString("hex")}`;
+    } else {
+      const md5 = createHash("md5").update(Buffer.from(`${challenge}-${this.config.fritzbox.password}`, "utf16le")).digest("hex");
+      response = `${challenge}-${md5}`;
+    }
+    const body = new URLSearchParams({ username: this.config.fritzbox.user, response });
+    const r = await (await fetch(`${host}/login_sid.lua?version=2`, { method: "POST", body, signal: AbortSignal.timeout(8000) })).text();
+    const id = xmlValue(r, "SID") ?? "";
+    if (!id || /^0+$/.test(id)) throw new Error("Anmeldung an der FRITZ!Box-Oberfläche abgelehnt (Benutzer braucht das Recht „FRITZ!Box Einstellungen“).");
+    this.sid = { id, at: Date.now() };
+    return id;
+  }
+
+  /** Anfrage an die Weboberfläche (data.php), wie sie der Browser stellt. Antwort meist JSON. */
+  async web(page: string, params: Record<string, string> = {}): Promise<unknown> {
+    const sid = await this.webSid();
+    const host = `http://${this.config.fritzbox.host || "fritz.box"}`;
+    const body = new URLSearchParams({ xhr: "1", sid, lang: "de", page, xhrId: "all", ...params });
+    const res = await fetch(`${host}/data.php`, { method: "POST", body, signal: AbortSignal.timeout(20000) });
+    const text = await res.text();
+    if (res.status === 403) { this.sid = null; throw new Error("FRITZ!Box: Sitzung abgelaufen – bitte erneut versuchen"); }
+    try { return JSON.parse(text); } catch { return text.slice(0, 6000); }
+  }
+
   async reboot(): Promise<void> {
     await this.soap(await this.findService("urn:dslforum-org:service:DeviceConfig:"), "Reboot");
   }

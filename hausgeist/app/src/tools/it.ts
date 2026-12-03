@@ -36,6 +36,28 @@ export function itTools(ctx: ToolContext) {
       return ok(a.only_missed ? calls.filter((c) => c.type === "verpasst") : calls);
     })),
 
+    tool("fritz_services", "Alle TR-064-Dienste der FRITZ!Box mit ihren Aktionen und Parametern – um herauszufinden, wie etwas geht. filter z. B. „Hosts“, „WLAN“, „HostFilter“.", {
+      filter: z.string().optional(),
+    }, safe(async (a) => {
+      requireAdmin(ctx);
+      return ok(await ctx.fritz.listServices(a.filter));
+    })),
+
+    tool("fritz_call", "Beliebige TR-064-Aktion der FRITZ!Box ausführen (Vollzugriff), z. B. Hosts/X_AVM-DE_GetHostListPath, X_AVM-DE_HostFilter/DisallowWANAccessByIP, WLANConfiguration/SetEnable. service = Anfang des Diensttyps, z. B. „urn:dslforum-org:service:X_AVM-DE_HostFilter:“.", {
+      service: z.string().min(5), action: z.string().min(2), args: z.record(z.string(), z.string()).default({}),
+    }, safe(async (a) => {
+      requireAdmin(ctx);
+      return ok(await ctx.fritz.call(a.service, a.action, a.args));
+    })),
+
+    tool("fritz_web", `Anfrage an die FRITZ!Box-Weboberfläche (data.php, wie der Browser) – für alles, was TR-064 nicht kann, z. B. Netzwerkgeräte löschen.
+Bekannt: page="netDev" listet Geräte (aktiv/inaktiv, mit UID „landevice…“); Löschen einzelner Geräte: page="netDev", params {delete:"<UID>"}; alle nicht verwendeten Verbindungen entfernen: page="netDev", params {cleanup:""}. Prüfe nach einer Änderung mit page="netDev", ob es gewirkt hat, und probiere sonst andere Parameter.`, {
+      page: z.string().min(2), params: z.record(z.string(), z.string()).default({}),
+    }, safe(async (a) => {
+      requireAdmin(ctx);
+      return ok(await ctx.fritz.web(a.page, a.params));
+    })),
+
     tool("request_fritz_reboot", "FRITZ!Box-Neustart zur Freigabe vorlegen (Stufe 2) – Internet ist danach ein paar Minuten weg.", {
       reason: z.string(),
     }, safe(async (a) => {
