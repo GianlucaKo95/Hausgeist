@@ -1,5 +1,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
+import { execFile } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // Das Sprachmodell liest Dokumente nur aus und ordnet sie ein. Es entscheidet
 // nichts; alle Werte werden danach von festem Code geprüft.
@@ -117,12 +121,58 @@ export function isSupportedMime(m: string): m is FileMime {
   return ["application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif"].includes(m);
 }
 
+/** Große Fotos verkleinern (Modell-Grenze ~5 MB je Bild); dreht nach EXIF richtig herum. Ohne vips: Original. */
+export async function shrinkImage(data: Buffer, mime: string): Promise<{ data: Buffer; mime: string }> {
+  if (!mime.startsWith("image/") || data.length < 3_000_000) return { data, mime };
+  const dir = mkdtempSync(join(tmpdir(), "hg-img-"));
+  try {
+    const src = join(dir, mime === "image/png" ? "in.png" : "in.jpg");
+    writeFileSync(src, data);
+    await new Promise<void>((res, rej) => execFile("vipsthumbnail", [src, "--size", "2400x2400", "-o", join(dir, "out.jpg[Q=85,strip]")], { timeout: 30_000 }, (e) => (e ? rej(e) : res())));
+    const out = readFileSync(join(dir, "out.jpg"));
+    return out.length > 1000 ? { data: out, mime: "image/jpeg" } : { data, mime };
+  } catch {
+    return { data, mime };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Modellantwort tolerant in DocumentInfo überführen (fehlende Felder → null, Zahlen runden). */
+function normalizeInfo(raw: Record<string, unknown>): DocumentInfo {
+  const str = (v: unknown) => (v === undefined || v === null || v === "" ? null : String(v));
+  const int = (v: unknown) => {
+    if (v === undefined || v === null || v === "") return null;
+    const n = typeof v === "number" ? v : Number(String(v).replace(/[^\d,.-]/g, "").replace(",", "."));
+    return Number.isFinite(n) ? Math.round(n) : null;
+  };
+  const types = ["invoice", "contract", "appointment", "other"] as const;
+  return DocumentInfo.parse({
+    document_type: types.find((t) => t === raw.document_type) ?? "other",
+    needs_payment: raw.needs_payment === true || raw.needs_payment === "true",
+    issuer: str(raw.issuer) ?? "Unbekannt",
+    recipient_name: str(raw.recipient_name), invoice_number: str(raw.invoice_number),
+    invoice_date: str(raw.invoice_date), due_date: str(raw.due_date),
+    amount_cents: Math.max(0, int(raw.amount_cents) ?? 0),
+    currency: str(raw.currency) ?? "EUR",
+    iban: str(raw.iban)?.replace(/\s+/g, "") ?? null, bic: str(raw.bic), reference: str(raw.reference),
+    category: str(raw.category), suspicious: str(raw.suspicious),
+    contract_title: str(raw.contract_title), contract_monthly_cents: int(raw.contract_monthly_cents),
+    contract_start: str(raw.contract_start), contract_end: str(raw.contract_end),
+    notice_period_days: int(raw.notice_period_days), auto_renew_months: int(raw.auto_renew_months),
+    appointment_title: str(raw.appointment_title), appointment_start: str(raw.appointment_start),
+    appointment_end: str(raw.appointment_end), appointment_location: str(raw.appointment_location),
+    summary: str(raw.summary) ?? "",
+  });
+}
+
 export async function classifyDocument(
   client: Anthropic,
   model: string,
   file: { data: Buffer; mime: FileMime },
   context: { from?: string; subject?: string; text?: string; note?: string },
 ): Promise<DocumentInfo> {
+  file = { ...file, ...(await shrinkImage(file.data, file.mime)) } as typeof file;
   const media = file.mime === "application/pdf"
     ? { type: "document" as const, source: { type: "base64" as const, media_type: "application/pdf" as const, data: file.data.toString("base64") } }
     : { type: "image" as const, source: { type: "base64" as const, media_type: file.mime, data: file.data.toString("base64") } };
@@ -135,7 +185,7 @@ export async function classifyDocument(
 
   const res = await client.messages.create({
     model,
-    max_tokens: 1500,
+    max_tokens: 2500,
     system: SYSTEM,
     tools: [tool],
     tool_choice: { type: "tool", name: tool.name },
@@ -147,6 +197,6 @@ export async function classifyDocument(
     ],
   });
   const block = res.content.find((b) => b.type === "tool_use");
-  if (!block || block.type !== "tool_use") throw new Error("Keine strukturierte Antwort erhalten");
-  return DocumentInfo.parse(block.input);
+  if (!block || block.type !== "tool_use") throw new Error(`Keine strukturierte Antwort erhalten (stop: ${res.stop_reason})`);
+  return normalizeInfo(block.input as Record<string, unknown>);
 }
