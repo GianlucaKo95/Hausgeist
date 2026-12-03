@@ -1,4 +1,4 @@
-import { TEAM_TEXT, agentLabel } from "../core/agent-names.js";
+import { TEAM_TEXT, agentLabel, addressedAgent, AGENT_PERSONAS } from "../core/agent-names.js";
 import type { ActionOrigin } from "../core/checks.js";
 import { selfTools } from "../tools/self.js";
 import { tuningStores } from "../core/agent-tuning.js";
@@ -283,6 +283,19 @@ ${SAFETY}`;
   async chat(user: AppUser, message: string, attachments: ChatAttachment[] = [], session?: ChatSession, opts: ChatOptions = {}): Promise<string> {
     if (this.busy.has(user.id)) return "Ich arbeite noch an deiner letzten Anfrage – einen Moment bitte.";
     this.busy.add(user.id);
+    // Direkt angesprochener Agent („Katrina, wo ist mein Paket?“): er antwortet – in der App als Absender, im Text in der Ich-Form
+    const addressed = addressedAgent(message);
+    if (addressed && addressed !== "koordinator" && SUBAGENTS[addressed]) {
+      const p = AGENT_PERSONAS[addressed];
+      message = `[Der Nutzer spricht ${p.name} (${p.role}) direkt an. Setz ${p.name} für die Aufgabe ein. Die Antwort erscheint als Nachricht von ${p.name}: schreib sie in ${p.name}s Ich-Form, nicht als Harvey und nicht über ${p.name} in der dritten Person.]\n${message}`;
+      const outer = opts.onAgent;
+      outer?.(addressed);
+      opts = { ...opts, onAgent: () => { /* Absender bleibt der angesprochene Agent */ } };
+    } else if (addressed === "koordinator") {
+      const outer = opts.onAgent;
+      opts = { ...opts, onAgent: () => { /* Harvey wurde angesprochen – er bleibt Absender */ } };
+      void outer;
+    }
     try {
       try {
         return await this.run(user, message, attachments, session, opts);
