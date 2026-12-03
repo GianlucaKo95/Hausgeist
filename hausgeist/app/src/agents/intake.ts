@@ -77,8 +77,10 @@ export class IntakeAgent {
 
   /** Einordnen und weiterleiten. Gibt eine Zusammenfassung für den Chat zurück. */
   async handleFile(src: IntakeSource): Promise<string> {
-    src = { ...src, mime: sniffMime(src.data, src.mime) };
-    if (src.mime === "image/heic") return "Das Bild ist im HEIC-Format – bitte als JPEG senden oder in der App hochladen.";
+    const real = sniffMime(src.data, src.mime);
+    if (real === "image/heic") return "Das Bild ist im HEIC-Format – bitte als JPEG senden oder in der App hochladen.";
+    if (!isSupportedMime(real)) return `Dateityp ${real} wird nicht unterstützt.`;
+    src = { ...src, mime: real };
     if (!isSupportedMime(src.mime)) return `Dateityp ${src.mime} wird nicht unterstützt.`;
     const sha = createHash("sha256").update(src.data).digest("hex");
     const { data: seen } = await db().from("invoices").select("id, status").eq("source_sha256", sha).maybeSingle();
