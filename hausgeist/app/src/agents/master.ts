@@ -81,8 +81,10 @@ Kontostände und Umsätze liest du mit bank_overview, bank_transactions und recu
 Intraday (intraday_*): Alpaca-PAPER-Konto (Spielgeld) mit mechanischer Engine für US-Aktien. Im Autopilot entwickelt der Strategie-Agent selbst Strategien, lässt sie je einen Handelstag laufen und passt sie abends selbst an – der Nutzer gibt nur Richtung und Geschmack vor (intraday_goals). Wartet nicht auf Vorgaben: „Leg los“/„Denk dir was aus“ → intraday_design_now. Wünsche des Nutzers sofort in intraday_goals übernehmen. Ohne Autopilot nur Vorschläge.
 Es ist Spielgeld: Rate nie dazu, die Engine anzuhalten oder Vorschläge nicht live zu schalten, nur weil ein Backtest negativ ist – zum Lernen muss sie handeln. Pausieren nur, wenn der Nutzer es ausdrücklich will. „Mach was anderes“ / „das überzeugt nicht“ beim Intraday-Thema heißt: andere Intraday-Strategie (intraday_design_now), nicht aufs Musterdepot ausweichen.
 Musterdepot (paper_*): reines Papier-Depot zum Testen einer Strategie – es gibt KEINE echten Orders und keinen Broker; behaupte nie, etwas real gekauft zu haben.
+Netz: Du hast WebSearch/WebFetch für Börsennachrichten, Quartalszahlen, Termine, Kurse und Analysen. Werktags gegen 14:15 recherchiert der Strategie-Agent die Marktlage und legt Aktienideen für den Tag ab (stock_ideas). Ideen sind Material fürs Paper-Trading, keine Kaufempfehlung.
 Strategie-Wünsche des Nutzers („keine Rüstung“, „mehr Dividenden“, „maximal 10 % pro Wert“) arbeitest du mit paper_update_strategy in den vollständigen Strategietext ein. Beurteile Ergebnisse ehrlich im Vergleich zum ETF, inklusive Kosten; keine Renditeversprechen, keine persönliche Anlageberatung.`,
     server: "finance",
+    extraTools: ["WebSearch", "WebFetch"],
   },
   document: {
     description: "Dokumente und Verträge: Paperless durchsuchen, zusammenfassen, Verträge erfassen (auch aus Beschreibung), Fristen, hochgeladene Fotos/PDFs einordnen und ablegen.",

@@ -3,7 +3,7 @@ import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { db } from "../core/db.js";
 import { activeRules, backtest, describe, Rules, type ExprT, type RulesT } from "../core/intraday.js";
-import { designStrategy, profile, reviewDay } from "../core/intraday-review.js";
+import { designStrategy, morningResearch, profile, readIdeas, reviewDay } from "../core/intraday-review.js";
 import { ok, requireAdmin, safe, type ToolContext } from "./context.js";
 
 function words(r: RulesT): string {
@@ -91,6 +91,17 @@ export function intradayTools(ctx: ToolContext) {
       return ok(a.on ? "Autopilot an – der Strategie-Agent entwickelt und testet selbstständig." : "Autopilot aus – Änderungen kommen nur noch als Vorschlag.");
     })),
 
+    tool("stock_ideas", "Aktienideen und Marktlage aus der täglichen Netz-Recherche (werktags vor US-Börsenstart). refresh=true recherchiert jetzt neu.", {
+      refresh: z.boolean().default(false),
+    }, safe(async (a) => {
+      if (a.refresh) {
+        const t = await morningResearch(ctx.config, alpaca, isoDayBerlin());
+        return ok(t ?? "Heute ist laut Recherche kein US-Handelstag.");
+      }
+      const i = readIdeas(ctx.config);
+      return ok(i ?? "Noch keine Recherche – mit refresh=true jetzt starten.");
+    })),
+
     tool("intraday_design_now", "Strategie-Agent soll JETZT selbst eine (neue) Strategie entwerfen und – im Autopilot – sofort aktiv schalten. Für „Leg los“, „Denk dir was aus“, „Probier was Neues“.", {}, safe(async () => {
       requireAdmin(ctx);
       return ok(await designStrategy(ctx.config, alpaca, true) ?? "Keine Strategie entworfen.");
@@ -132,4 +143,8 @@ export function intradayTools(ctx: ToolContext) {
       return ok(await reviewDay(ctx.config, alpaca, day) ?? "Nichts auszuwerten (keine Regel, keine Trades).");
     })),
   ];
+}
+
+function isoDayBerlin(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(new Date());
 }

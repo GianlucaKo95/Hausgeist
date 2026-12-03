@@ -6,6 +6,8 @@ import { runMiniAgent, parseJsonObject } from "./mini-agent.js";
 import { activeRules, backtest, Rules } from "./intraday.js";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 export interface IntradayProfile { goals: string; report_time: string; lessons: string; autopilot: boolean }
 
@@ -91,6 +93,7 @@ export async function designStrategy(config: Config, alpaca: AlpacaPaper, force 
   const prompt = `Entwirf die Strategie für den heutigen Handelstag.
 Wünsche/Geschmack des Nutzers: ${prof.goals || "(keine – wähle selbst etwas Sinnvolles, z. B. liquide Tech-Werte)"}
 Bisherige Lehren: ${prof.lessons || "(noch keine)"}
+${(() => { const i = readIdeas(config); return i ? `Marktrecherche vom ${i.day}: ${i.markt}\nIdeen: ${i.ideen.map((x) => `${x.symbol} (${x.warum})`).join("; ")}` : ""; })()}
 ${active ? `Aktive Strategie (Version ${active.version}): ${JSON.stringify(active.rules)}` : "Noch keine aktive Strategie."}
 Konto: ${Number(acct.equity).toFixed(0)} $ Spielgeld.
 Prüfe mindestens 3 Varianten aus VERSCHIEDENEN Strategie-Familien mit backtest über 30 Tage und wähle die beste. Antworte am Ende NUR mit JSON:
@@ -165,4 +168,52 @@ Antworte am Ende NUR mit JSON:
     trades: entries, summary: text, proposal_version: version,
   });
   return text;
+}
+
+// ── Tägliche Marktrecherche (Web) ─────────────────────────────────────────
+export interface StockIdeas { day: string; markt: string; ideen: { symbol: string; warum: string }[]; quellen?: string[] }
+
+export function readIdeas(config: Config): StockIdeas | null {
+  try { return JSON.parse(readFileSync(join(config.dataDir ?? "/data", "stock-ideas.json"), "utf8")); } catch { return null; }
+}
+
+/**
+ * Vor US-Börsenstart: Nachrichten, Vorbörse, Quartalszahlen und Termine im Netz recherchieren,
+ * daraus Ideen für den Tag ableiten und (im Autopilot) die Werteliste der aktiven Strategie anpassen.
+ * Nur Paper-Trading – keine Anlageberatung.
+ */
+export async function morningResearch(config: Config, alpaca: AlpacaPaper, day: string): Promise<string | null> {
+  const prof = await profile();
+  const active = await activeRules();
+  const prompt = `Heute ist ${day}. Recherchiere im Netz (WebSearch/WebFetch) die Lage vor dem US-Handelsstart:
+- Vorbörsliche Gewinner/Verlierer mit Grund (Nachrichten, Analysten, Übernahmen)
+- Quartalszahlen heute vorbörslich und gestern nachbörslich
+- Wirtschaftsdaten und Notenbank-Termine heute (CPI, Arbeitsmarkt, Fed-Reden)
+- Auffällige Sektor-Bewegungen, Stimmung (Futures, VIX)
+Ist heute kein US-Handelstag (Feiertag), sag das.
+Leite daraus 5–10 Ideen für Intraday-Trades auf dem PAPER-Konto ab: liquide US-Aktien/ETFs mit einem Anlass heute (Katalysator, hohes relatives Volumen erwartet). Nur Long-Ideen, die Engine kann nicht leerverkaufen.
+Wünsche/Geschmack des Nutzers: ${prof.goals || "(keine besonderen)"}
+${active ? `Aktive Strategie (Version ${active.version}): ${JSON.stringify(active.rules)}
+Passe – wenn es zur Strategie passt – die Werteliste (symbols, max. 20) an: Werte mit Anlass heute rein, langweilige raus. Die übrigen Regeln änderst du hier nicht.` : ""}
+Antworte am Ende NUR mit JSON:
+{"handelstag": true|false, "markt": "2–3 Sätze zur Lage heute", "ideen": [{"symbol": "NVDA", "warum": "1 Satz mit Anlass"}], "symbols": ["…"] (neue Werteliste oder leer lassen), "quellen": ["URL", …]}`;
+  const raw = await runMiniAgent(config, { system: AUTOPILOT, prompt, tools: [backtestTool(alpaca) as never], web: true, maxTurns: 30, label: "intraday-recherche", light: false });
+  const out = parseJsonObject<{ handelstag?: boolean; markt?: string; ideen?: { symbol: string; warum: string }[]; symbols?: string[]; quellen?: string[] }>(raw);
+  if (!out) throw new Error("Recherche lieferte kein auswertbares Ergebnis");
+  if (out.handelstag === false) return null;
+  const ideen = (out.ideen ?? []).filter((i) => /^[A-Z.]{1,6}$/.test(String(i.symbol))).slice(0, 10);
+  const ideas: StockIdeas = { day, markt: String(out.markt ?? "").slice(0, 600), ideen, quellen: (out.quellen ?? []).slice(0, 8) };
+  try { writeFileSync(join(config.dataDir ?? "/data", "stock-ideas.json"), JSON.stringify(ideas)); } catch { /* egal */ }
+
+  let version: number | null = null;
+  const syms = (out.symbols ?? []).filter((x) => /^[A-Z.]{1,6}$/.test(x)).slice(0, 20);
+  if (prof.autopilot && active && syms.length >= 3 && JSON.stringify([...syms].sort()) !== JSON.stringify([...active.rules.symbols].sort())) {
+    version = await storeRules({ ...active.rules, symbols: syms }, `Werteliste nach Marktrecherche ${day}: ${syms.join(", ")}`, true);
+  }
+  return [
+    `Marktlage: ${ideas.markt}`,
+    ideen.length ? `Ideen für heute:\n${ideen.map((i) => `• ${i.symbol}: ${i.warum}`).join("\n")}` : "",
+    version ? `Werteliste der Strategie angepasst (Version ${version}).` : "",
+    "(Paper-Trading – keine Anlageberatung.)",
+  ].filter(Boolean).join("\n\n");
 }

@@ -3,7 +3,7 @@ import { sender } from "./agent-names.js";
 import { listFolders, listMails, type FolderInfo } from "../adapters/mail.js";
 import { visibleMailboxes } from "../tools/context.js";
 import type { DbWatch } from "./db-watch.js";
-import { designStrategy, profile, reviewDay } from "./intraday-review.js";
+import { designStrategy, morningResearch, profile, reviewDay } from "./intraday-review.js";
 import type { IntradayEngine } from "./intraday.js";
 import type { AlpacaPaper } from "../adapters/alpaca.js";
 import { loadState, runDay } from "./paper-trading.js";
@@ -274,6 +274,16 @@ export class Routines {
 
   private async intradayReview(date: string, time: string): Promise<void> {
     const p = await profile();
+    // Vor US-Börsenstart (werktags): Marktrecherche im Netz → Ideen und Werteliste für heute
+    const wd = new Date().toLocaleDateString("en-US", { timeZone: "Europe/Berlin", weekday: "short" });
+    if (time >= "14:15" && time < "15:00" && !["Sat", "Sun"].includes(wd) && this.lastDaily.intradayResearch !== date) {
+      this.once("intradayResearch", date);
+      const t = await morningResearch(this.config, this.alpaca!, date).catch((e) => { log.warn(`Marktrecherche: ${e instanceof Error ? e.message : e}`); return null; });
+      if (t) {
+        const admins = (await listUsers()).filter((u) => u.role === "admin");
+        await this.notifyUsers(admins, sender("finance", "Aktienideen für heute"), t.slice(0, 1500));
+      }
+    }
     // Morgens vor US-Börsenstart: ohne aktive Strategie entwirft der Agent selbst eine
     if (p.autopilot && time >= "14:40" && time < "15:25" && this.lastDaily.intradayDesign !== date) {
       this.once("intradayDesign", date);
