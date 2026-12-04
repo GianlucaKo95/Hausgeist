@@ -921,8 +921,9 @@ export class FinTSProvider implements PaymentProvider {
       };
       const result = await this.withApproval(client, () => client.creditTransfer(account, request), hooks);
       if ("value" in result) {
-        log.info(`Überweisung übermittelt: ${order.amountCents / 100} EUR an ${order.toName}`);
-        return { status: "submitted", bankReference: result.value.taskId ?? order.endToEndId, needsBankApproval: false };
+        const diag = (client as unknown as { hgDiag?: string }).hgDiag;
+        log.info(`Überweisung übermittelt: ${order.amountCents / 100} EUR an ${order.toName} [${diag ?? ""}]`);
+        return { status: "submitted", bankReference: result.value.taskId ?? order.endToEndId, needsBankApproval: false, diag } as never;
       }
       log.info(`Überweisung nach App-Freigabe übermittelt: ${order.amountCents / 100} EUR an ${order.toName}`);
       return { status: "submitted", bankReference: order.endToEndId, needsBankApproval: false };
