@@ -179,7 +179,7 @@ struct ChatView: View {
             .alert("Anhang", isPresented: Binding(get: { attachError != nil }, set: { if !$0 { attachError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(attachError ?? "") }
-            .navigationTitle("Harvey")
+            .navigationTitle(chatPartner.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -246,6 +246,11 @@ struct ChatView: View {
             Example(text: "Was steht morgen im Familienkalender?", agent: "family"),
             Example(text: "Was ist heute Wichtiges in der Post?", agent: "communication"),
         ]
+    }
+
+    /// Gesprächspartner oben im Titel: der Agent, der zuletzt geantwortet hat
+    private var chatPartner: Persona {
+        Persona.key(messages.last(where: { $0.sender == .ghost })?.agent ?? "koordinator")
     }
 
     @ViewBuilder
