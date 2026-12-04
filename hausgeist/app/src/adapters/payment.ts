@@ -183,13 +183,15 @@ class RawSegment {
 const bin = (v: string) => `@${v.length}@${v}`;
 
 /** Namensabgleich-Parameter aus der Bankantwort (HIVPPS): Berichtsformat und betroffene Auftragsarten. */
-export function vopParams(segments: string[][][]): { format: string; orders: string[] } | null {
-  const hivpps = segments.find((sg) => sg[0]?.[0] === "HIVPPS");
-  if (!hivpps) return null;
+export function vopParams(segments: string[][][]): { format: string; orders: string[]; version: number } | null {
+  const all = segments.filter((sg) => sg[0]?.[0] === "HIVPPS");
+  if (!all.length) return null;
+  // höchste angebotene Version nehmen (HKVPP-Version = HIVPPS-Version)
+  const hivpps = all.sort((a, b) => Number(b[0]?.[2] ?? 1) - Number(a[0]?.[2] ?? 1))[0];
   const deg = hivpps.slice(1).find((d) => d.some((f) => /pain\.002|\.xsd/i.test(f))) ?? hivpps[hivpps.length - 1];
   const format = deg.find((f) => /pain\.002|\.xsd/i.test(f)) ?? "sepade.pain.002.001.10.xsd";
   const orders = deg.filter((f) => /^HK[A-Z]{3}$/.test(f));
-  return { format, orders };
+  return { format, orders, version: Number(hivpps[0]?.[2]) || 1 };
 }
 
 export interface VopResult { vopId?: string; pollingId?: string; result?: string; closeName?: string; notice?: string; waitSec?: number }
@@ -490,12 +492,19 @@ export class FinTSProvider implements PaymentProvider {
        * HKVPP + HKCCS + HKTAN(4) → Ergebnis (HIVPP) → bei Treffer bzw. bestätigter Abweichung Freigabe in der
        * Banking-App, Status mit HKVPA + HKTAN(S) abfragen.
        */
+      private retried = false;
+      private async creditTransferOnce(account: Fints.SEPAAccount, request: Fints.CreditTransferRequest): Promise<Fints.CreditTransferSubmission> {
+        if (this.retried) throw new Error("Die Bank meldet wiederholt 9000 (interne Probleme) – später erneut versuchen.");
+        this.retried = true;
+        return this.creditTransfer(account, request);
+      }
+
       override async creditTransfer(account: Fints.SEPAAccount, request: Fints.CreditTransferRequest): Promise<Fints.CreditTransferSubmission> {
         const medium = await this.medium();
         const dialog = this.createDialog();
         await dialog.sync();
         await dialog.init();
-        const dd = dialog as unknown as DialogInternals & { painFormats: string[]; hkccsVersion?: number; tanMethods: unknown[]; hgVop?: { format: string; orders: string[] } };
+        const dd = dialog as unknown as DialogInternals & { painFormats: string[]; hkccsVersion?: number; tanMethods: unknown[]; hgVop?: { format: string; orders: string[]; version: number } };
         const descriptor = pain.selectPain001Descriptor(dd.painFormats);
         const submission = pain.buildCreditTransferSubmission(request, account, descriptor) as Fints.CreditTransferSubmission & { xml: string; taskId?: string };
         const tanVersion = dd.hktanVersion >= 7 ? 7 : dd.hktanVersion;
@@ -507,7 +516,7 @@ export class FinTSProvider implements PaymentProvider {
           tanWithMedium(tanVersion, "HKCCS", segNo + 1, medium, { iban: account.iban, bic: account.bic }),
         ];
         const m0 = dd.tanMethods[0] as { securityFunction?: string; name?: string } | undefined;
-        this.hgDiag = `TAN-Medium ${medium ?? "–"} (${this.hgMediumNote || "?"}), Verfahren ${m0?.securityFunction ?? "?"}/${m0?.name ?? "?"}, HKTAN v${dd.hktanVersion}, HKCCS v${dd.hkccsVersion || 1}, Namensabgleich ${vop ? vop.format : "nicht angeboten"}, ${String(descriptor).replace(/^.*(pain\.\d{3}\.\d{3}\.\d{2}).*$/, "$1")}`;
+        this.hgDiag = `TAN-Medium ${medium ?? "–"} (${this.hgMediumNote || "?"}), Verfahren ${m0?.securityFunction ?? "?"}/${m0?.name ?? "?"}, HKTAN v${dd.hktanVersion}, HKCCS v${dd.hkccsVersion || 1}, Namensabgleich ${vop ? `v${vop.version} ${vop.format}` : "nicht angeboten"}, angeboten ${dd.painFormats.map((f) => String(f).replace(/^.*(pain\.\d{3}\.\d{3}\.\d{2}).*$/, "$1")).join("/")}, ${String(descriptor).replace(/^.*(pain\.\d{3}\.\d{3}\.\d{2}).*$/, "$1")}`;
         log.info(`Überweisung: ${this.hgDiag}`);
 
         const rc = (r: { returnValues(): Map<string, unknown> }) => [...r.returnValues().keys()];
@@ -516,13 +525,23 @@ export class FinTSProvider implements PaymentProvider {
         const hitanText = (r: { segmentStrings: string[][][] }) => r.segmentStrings.find((sg) => sg[0]?.[0] === "HITAN")?.[4]?.[0];
         try {
           // 1) Namensabgleich + Auftrag + TAN-Anforderung
-          let segs: unknown[] = vop ? [new RawSegment("HKVPP", 3, 1, finTsEscape(vop.format)), ...order(4)] : order(3);
-          let res = await this.rawSend(dialog, segs);
+          let segs: unknown[] = vop ? [new RawSegment("HKVPP", 3, vop.version, finTsEscape(vop.format)), ...order(4)] : order(3);
+          this.hgDiag += ` | ${segs.map((x) => String(x).split("+").slice(0, 2).join("+").slice(0, 120)).join(" ")}`;
+          let res: Awaited<ReturnType<typeof this.rawSend>>;
+          try {
+            res = await this.rawSend(dialog, segs);
+          } catch (e) {
+            // 9000 „interne Probleme“ bei der Bank: einmal kurz warten und neu versuchen
+            if (!/\b9000\b/.test(e instanceof Error ? e.message : String(e))) throw e;
+            await dialog.end().catch(() => undefined);
+            await new Promise((r) => setTimeout(r, 5000));
+            return this.creditTransferOnce(account, request);
+          }
           let v = vop ? vopResult(res.segmentStrings) : null;
           // Ergebnis noch offen: mit Polling-ID nachfragen
           for (let i = 0; vop && v && (v.result === "PDNG" || (!v.result && v.pollingId)) && i < 10; i++) {
             await new Promise((r) => setTimeout(r, Math.min(10, v!.waitSec ?? 2) * 1000));
-            segs = [new RawSegment("HKVPP", 3, 1, `${finTsEscape(vop.format)}+${bin(v.pollingId ?? "")}`), ...order(4)];
+            segs = [new RawSegment("HKVPP", 3, vop.version, `${finTsEscape(vop.format)}+${bin(v.pollingId ?? "")}`), ...order(4)];
             res = await this.rawSend(dialog, segs);
             v = vopResult(res.segmentStrings) ?? v;
           }
@@ -531,10 +550,10 @@ export class FinTSProvider implements PaymentProvider {
           if (v?.result && v.result !== "RCVC") {
             if (!accept) throw new NameMismatchError(v.result, v.closeName, v.notice);
             // bestätigt: Ausführungsauftrag HKVPA + Auftrag + TAN-Anforderung
-            res = await this.rawSend(dialog, [new RawSegment("HKVPA", 3, 1, bin(v.vopId ?? "")), ...order(4)]);
+            res = await this.rawSend(dialog, [new RawSegment("HKVPA", 3, vop?.version ?? 1, bin(v.vopId ?? "")), ...order(4)]);
           } else if (v?.vopId && !tanNeeded(res)) {
             // Treffer, Bank wartet auf die Ausführung (z. B. 3945)
-            res = await this.rawSend(dialog, [new RawSegment("HKVPA", 3, 1, bin(v.vopId)), ...order(4)]);
+            res = await this.rawSend(dialog, [new RawSegment("HKVPA", 3, vop?.version ?? 1, bin(v.vopId)), ...order(4)]);
           } else if (v?.result === "RCVC" && v.vopId) {
             sendVpaOnStatus = true;
           }
@@ -547,7 +566,7 @@ export class FinTSProvider implements PaymentProvider {
             const started = Date.now();
             await new Promise((r) => setTimeout(r, 5000));
             for (;;) {
-              const st: unknown[] = sendVpaOnStatus && v?.vopId ? [new RawSegment("HKVPA", 3, 1, bin(v.vopId))] : [];
+              const st: unknown[] = sendVpaOnStatus && v?.vopId ? [new RawSegment("HKVPA", 3, vop?.version ?? 1, bin(v.vopId))] : [];
               const status = statusSegment(tanVersion, aref) as { segNo: number };
               status.segNo = st.length + 3;
               st.push(status);
