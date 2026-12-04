@@ -78,3 +78,9 @@ test("pain.001.001.09: BICFI und Ausführungsdatum mit Dt", () => {
   assert.match(x, /A &amp; B/);
   assert.match(x, /<InstdAmt Ccy="EUR">1\.00<\/InstdAmt>/);
 });
+
+import { allCodes } from "../dist/adapters/payment.js";
+test("Rückmeldecodes aus allen HIRMS-Segmenten", () => {
+  const segs = [[["HIRMG", "2", "2"], ["3060", "", "Teilweise Warnungen"]], [["HIRMS", "3", "2", "3"], ["3090", "", "Ergebnis"]], [["HIRMS", "4", "2", "5"], ["0030", "", "TAN"], ["3955", "", "andere Kanal"]]];
+  assert.deepEqual(allCodes(segs), ["3060", "3090", "0030", "3955"]);
+});

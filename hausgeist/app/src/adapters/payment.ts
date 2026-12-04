@@ -204,6 +204,11 @@ export function buildPain001v09(req: { debtorName: string; creditor: { name: str
   ].join("");
 }
 
+/** Alle Rückmeldecodes aus HIRMG und sämtlichen HIRMS-Segmenten. */
+export function allCodes(segments: string[][][]): string[] {
+  return segments.filter((sg) => sg[0]?.[0] === "HIRMG" || sg[0]?.[0] === "HIRMS").flatMap((sg) => sg.slice(1).map((d) => d[0])).filter(Boolean);
+}
+
 /** Selbst gebautes Segment (für HKVPP/HKVPA, die die Bibliothek nicht kennt). */
 class RawSegment {
   constructor(readonly type: string, readonly segNo: number, readonly version: number, private readonly body: string) {}
@@ -512,7 +517,10 @@ export class FinTSProvider implements PaymentProvider {
         const response = await d.connection.send(request) as { segmentStrings: string[][][]; returnValues(): Map<string, { code: string; message: string; error?: boolean }>; success: boolean; errors: string[]; dialogId: string };
         d.dialogId = response.dialogId;
         d.msgNo++;
-        if (!response.success) {
+        // Die Bibliothek wertet nur das ERSTE HIRMS aus – bei mehreren Segmenten (Namensabgleich + Auftrag + TAN)
+        // gingen so „TAN nötig“ und Fehler zu späteren Segmenten verloren. Daher alle Rückmeldungen selbst lesen.
+        const failed = allCodes(response.segmentStrings).some((c) => c.startsWith("9"));
+        if (failed) {
           // Rückmeldungen je Segment (HIRMS mit Bezugssegment) – zeigt, WELCHES Segment die Bank ablehnt
           const names = new Map<string, string>();
           for (const sg of segments) { const h = String(sg).split("+")[0].split(":"); names.set(h[1], h[0]); }
@@ -563,16 +571,17 @@ export class FinTSProvider implements PaymentProvider {
         this.hgDiag = `TAN-Medium ${medium ?? "–"} (${this.hgMediumNote || "?"}), Verfahren ${m0?.securityFunction ?? "?"}/${m0?.name ?? "?"}, HKTAN v${dd.hktanVersion}, HKCCS v${dd.hkccsVersion || 1}, Namensabgleich ${vop ? `v${vop.version} ${vop.format}` : "nicht angeboten"}, angeboten ${dd.painFormats.map((f) => String(f).replace(/^.*(pain\.\d{3}\.\d{3}\.\d{2}).*$/, "$1")).join("/")}, ${String(descriptor).replace(/^.*(pain\.\d{3}\.\d{3}\.\d{2}).*$/, "$1")}`;
         log.info(`Überweisung: ${this.hgDiag}`);
 
-        const rc = (r: { returnValues(): Map<string, unknown> }) => [...r.returnValues().keys()];
-        const tanNeeded = (r: { returnValues(): Map<string, unknown> }) => rc(r).some((c) => ["0030", "3955", "3956", "3076"].includes(c));
         const hitanRef = (r: { segmentStrings: string[][][] }) => r.segmentStrings.find((sg) => sg[0]?.[0] === "HITAN")?.[3]?.[0];
         const hitanText = (r: { segmentStrings: string[][][] }) => r.segmentStrings.find((sg) => sg[0]?.[0] === "HITAN")?.[4]?.[0];
+        const rc = (r: { segmentStrings: string[][][] }) => allCodes(r.segmentStrings);
+        const tanNeeded = (r: { segmentStrings: string[][][] }) => Boolean(hitanRef(r)) && rc(r).some((c) => ["0030", "3955", "3956", "3076"].includes(c));
         try {
           // 1) Namensabgleich + Auftrag + TAN-Anforderung
           let segs: unknown[] = vop ? [new RawSegment("HKVPP", 3, vop.version, finTsEscape(vop.format)), ...order(4)] : order(3);
           this.hgDiag += ` | ${segs.map((x) => String(x).split("+").slice(0, 2).join("+").slice(0, 120)).join(" ")}`;
           // (Kein automatischer Neuversuch bei 9000 – war bei der Sparkasse reproduzierbar, nicht vorübergehend.)
           let res = await this.rawSend(dialog, segs);
+          this.hgDiag += ` | Antwort ${rc(res).join(",")}${hitanRef(res) ? " +Challenge" : ""}`;
           let v = vop ? vopResult(res.segmentStrings) : null;
           // Ergebnis noch offen: mit Polling-ID nachfragen
           for (let i = 0; vop && v && (v.result === "PDNG" || (!v.result && v.pollingId)) && i < 10; i++) {
@@ -583,16 +592,23 @@ export class FinTSProvider implements PaymentProvider {
           }
           this.hgDiag += ` | Abgleich ${v?.result ?? "–"}`;
           let sendVpaOnStatus = false;
+          const codes = rc(res);
           if (v?.result && v.result !== "RCVC") {
             if (!accept) throw new NameMismatchError(v.result, v.closeName, v.notice);
-            // bestätigt: Ausführungsauftrag HKVPA + Auftrag + TAN-Anforderung
+            // bestätigt: Ausführungsauftrag HKVPA + Auftrag + TAN-Anforderung (DK VoP 1.02)
             res = await this.rawSend(dialog, [new RawSegment("HKVPA", 3, vop?.version ?? 1, bin(v.vopId ?? "")), ...order(4)]);
-          } else if (v?.vopId && !tanNeeded(res)) {
-            // Treffer, Bank wartet auf die Ausführung (z. B. 3945)
+          } else if (v?.vopId && tanNeeded(res)) {
+            // Treffer mit Freigabe-Anforderung: HKVPA geht mit der ersten TAN-Nachricht (außer bei 3091)
+            sendVpaOnStatus = !codes.includes("3091");
+          } else if (v?.vopId && codes.includes("3945")) {
+            // TAN verfallen – Auftrag mit HKVPA neu einreichen
             res = await this.rawSend(dialog, [new RawSegment("HKVPA", 3, vop?.version ?? 1, bin(v.vopId)), ...order(4)]);
-          } else if (v?.result === "RCVC" && v.vopId) {
-            sendVpaOnStatus = true;
+          } else if (v?.vopId) {
+            // Bank hält den Auftrag (z. B. 3076 ohne Challenge): nur HKVPA + HKTAN, kein zweites HKCCS
+            const tan = tanWithMedium(tanVersion, "HKCCS", 4, medium, { iban: account.iban, bic: account.bic });
+            res = await this.rawSend(dialog, [new RawSegment("HKVPA", 3, vop?.version ?? 1, bin(v.vopId)), tan]);
           }
+          this.hgDiag += ` | danach ${rc(res).join(",")}${hitanRef(res) ? " +Challenge" : ""}`;
 
           // 2) Freigabe in der Banking-App abwarten (Status mit HKTAN Prozess S)
           if (tanNeeded(res)) {
@@ -608,6 +624,7 @@ export class FinTSProvider implements PaymentProvider {
               st.push(status);
               const r = await this.rawSend(dialog, st);
               if (!rc(r).includes("3956")) {
+                this.hgDiag += ` | Status ${rc(r).join(",")}`;
                 const ack = r.segmentStrings.find((sg) => sg[0]?.[0] === "HICCS");
                 if (ack?.[1]?.[0]) submission.taskId = ack[1][0];
                 break;
