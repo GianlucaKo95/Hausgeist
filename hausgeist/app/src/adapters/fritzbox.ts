@@ -270,11 +270,45 @@ export class FritzBox {
   async web(page: string, params: Record<string, string> = {}): Promise<unknown> {
     const sid = await this.webSid();
     const host = `http://${this.config.fritzbox.host || "fritz.box"}`;
-    const body = new URLSearchParams({ xhr: "1", sid, lang: "de", page, xhrId: "all", ...params });
+    const body = new URLSearchParams({ xhr: "1", sid, lang: "de", page, xhrId: "all", useajax: "1", no_sidrenew: "", ...params });
     const res = await fetch(`${host}/data.php`, { method: "POST", body, signal: AbortSignal.timeout(20000) });
     const text = await res.text();
     if (res.status === 403) { this.sid = null; throw new Error("FRITZ!Box: Sitzung abgelaufen – bitte erneut versuchen"); }
-    try { return JSON.parse(text); } catch { return text.slice(0, 6000); }
+    try { return JSON.parse(text); } catch {
+      if (/<html|<!doctype/i.test(text)) throw new Error(`FRITZ!Box-Oberfläche lieferte eine HTML-Seite statt Daten (Seite „${page}“ unbekannt oder Parameter falsch): ${text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 200)}`);
+      return text.slice(0, 6000);
+    }
+  }
+
+  /** Netzwerkgeräte aus der Weboberfläche – inkl. „zuletzt verbunden“ (ipv4.lastused, Unix-Sekunden). */
+  async webDevices(): Promise<{ uid: string; name: string; mac?: string; active: boolean; lastUsed?: string }[]> {
+    const d = await this.web("netDev") as { data?: { active?: unknown[]; passive?: unknown[] } };
+    const pick = (x: Record<string, unknown>, active: boolean) => {
+      const ip = (x.ipv4 ?? {}) as { lastused?: number | string };
+      const ts = Number(ip.lastused ?? x.lastused ?? 0);
+      return { uid: String(x.UID ?? x.uid ?? ""), name: String(x.name ?? ""), mac: x.mac ? String(x.mac) : undefined, active,
+        lastUsed: ts > 1e9 ? new Date(ts * 1000).toISOString().slice(0, 10) : undefined };
+    };
+    const act = (d.data?.active ?? []) as Record<string, unknown>[];
+    const pas = (d.data?.passive ?? []) as Record<string, unknown>[];
+    if (!act.length && !pas.length) throw new Error(`Geräteliste unerwartet: ${JSON.stringify(d).slice(0, 300)}`);
+    return [...act.map((x) => pick(x, true)), ...pas.map((x) => pick(x, false))].filter((x) => x.uid);
+  }
+
+  /** Inaktives Gerät löschen – probiert die bekannten Varianten der Oberfläche und prüft danach. */
+  async webDeleteDevice(uid: string): Promise<{ deleted: boolean; tried: string[] }> {
+    const tried: string[] = [];
+    const variants: [string, Record<string, string>][] = [
+      ["edit_device", { dev: uid, delete: "" }],
+      ["netDev", { delete: uid }],
+      ["edit_device2", { dev: uid, delete: "" }],
+    ];
+    for (const [page, params] of variants) {
+      try { await this.web(page, params); tried.push(`${page}: gesendet`); } catch (e) { tried.push(`${page}: ${e instanceof Error ? e.message.slice(0, 120) : e}`); continue; }
+      const still = (await this.webDevices()).some((x) => x.uid === uid);
+      if (!still) return { deleted: true, tried };
+    }
+    return { deleted: false, tried };
   }
 
   async reboot(): Promise<void> {

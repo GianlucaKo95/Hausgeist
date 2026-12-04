@@ -58,6 +58,18 @@ Bekannt: page="netDev" listet Geräte (aktiv/inaktiv, mit UID „landevice…“
       return ok(await ctx.fritz.web(a.page, a.params));
     })),
 
+    tool("fritz_devices_all", "Alle Netzwerkgeräte der FRITZ!Box aus der Weboberfläche, aktiv und inaktiv, mit „zuletzt verbunden“ (lastUsed) – für Aufräumen nach Alter.", {}, safe(async () => {
+      requireAdmin(ctx);
+      return ok(await ctx.fritz.webDevices());
+    })),
+
+    tool("fritz_delete_device", "Inaktives Netzwerkgerät aus der FRITZ!Box-Liste löschen (uid aus fritz_devices_all, z. B. „landevice1234“). Prüft danach selbst, ob es weg ist.", {
+      uid: z.string().min(3),
+    }, safe(async (a) => {
+      requireAdmin(ctx);
+      return ok(await ctx.fritz.webDeleteDevice(a.uid));
+    })),
+
     tool("request_fritz_reboot", "FRITZ!Box-Neustart zur Freigabe vorlegen (Stufe 2) – Internet ist danach ein paar Minuten weg.", {
       reason: z.string(),
     }, safe(async (a) => {
