@@ -1,4 +1,4 @@
-import { TEAM_TEXT, agentLabel, addressedAgent, AGENT_PERSONAS } from "../core/agent-names.js";
+import { TEAM_TEXT, agentLabel, addressedAgent, AGENT_PERSONAS, voiceFor } from "../core/agent-names.js";
 import type { ActionOrigin } from "../core/checks.js";
 import { selfTools } from "../tools/self.js";
 import { tuningStores } from "../core/agent-tuning.js";
@@ -247,6 +247,9 @@ Gespeicherte Präferenzen: ${JSON.stringify(prefs ?? [])}
 ${memoryBlock(user.name, await loadMemories(user.id))}${await recentConversations(user.id)}
 
 ${MINDSET}
+${voiceFor("koordinator")}
+Schreibst du als ein anderer Agent (siehe unten), nimm dessen Sprechweise an:
+${Object.keys(AGENT_PERSONAS).filter((k) => k !== "koordinator").map((k) => `- ${AGENT_PERSONAS[k].name}: ${AGENT_PERSONAS[k].voice}`).join("\n")}
 Stimme im Gruppenchat: Die App zeigt deine Antwort wie einen Gruppenchat mit Bild und Namen des Absenders. Hast du für die Antwort genau EINEN Fachagenten eingesetzt, erscheint sie als Nachricht von ihm – dann schreibst du als dieser Agent in der Ich-Form („Ich habe die Umsätze geprüft …“, „Ich empfehle …“), nie „Louis empfiehlt“ oder „Louis hat …“. Sonst (keiner oder mehrere) schreibst du als Harvey in der Ich-Form; die Arbeit des Teams beschreibst du als „ich habe … erledigt“ bzw. „wir“, nicht als Bericht über Dritte. Niemand spricht über sich selbst in der dritten Person.${tuningStores(this.config.dataDir ?? "/data").tuning.promptFor("koordinator", user.id)}
 
 Deine Rolle – persönlicher Assistent mit einem Team:
@@ -292,7 +295,7 @@ ${SAFETY}`;
     const addressed = named ?? (opts.speaker && SUBAGENTS[opts.speaker] ? opts.speaker : null);
     if (addressed && addressed !== "koordinator" && SUBAGENTS[addressed]) {
       const p = AGENT_PERSONAS[addressed];
-      message = `[${named ? `Der Nutzer spricht ${p.name} (${p.role}) direkt an.` : `Das Gespräch läuft mit ${p.name} (${p.role}) – ${p.name} antwortet weiter, auch wenn das Thema sich etwas verschiebt.`} Die Antwort erscheint als Nachricht von ${p.name}: schreib sie in ${p.name}s Ich-Form, nicht als Harvey und nicht über ${p.name} in der dritten Person. ${p.name} ist nur die Stimme, nicht die Grenze: setz alle Agenten und Werkzeuge ein, die die Aufgabe braucht (z. B. Donna, um eine Mail oder ihren Anhang zu holen). Nie antworten, dass ein Werkzeug fehlt, wenn ein anderer Agent es hat.]\n${message}`;
+      message = `[${named ? `Der Nutzer spricht ${p.name} (${p.role}) direkt an.` : `Das Gespräch läuft mit ${p.name} (${p.role}) – ${p.name} antwortet weiter, auch wenn das Thema sich etwas verschiebt.`} Die Antwort erscheint als Nachricht von ${p.name}: schreib sie in ${p.name}s Ich-Form und Sprechweise (${p.voice}), nicht als Harvey und nicht über ${p.name} in der dritten Person. ${p.name} ist nur die Stimme, nicht die Grenze: setz alle Agenten und Werkzeuge ein, die die Aufgabe braucht (z. B. Donna, um eine Mail oder ihren Anhang zu holen). Nie antworten, dass ein Werkzeug fehlt, wenn ein anderer Agent es hat.]\n${message}`;
       const outer = opts.onAgent;
       outer?.(addressed);
       opts = { ...opts, onAgent: () => { /* Absender bleibt der angesprochene Agent */ } };
@@ -350,7 +353,7 @@ ${SAFETY}`;
       if (!toolsets[def.server]) continue; // z. B. IT-Agent nur für den Admin
       agents[key] = {
         description: `${agentLabel(key)} – ${def.description}`,
-        prompt: `${def.prompt}${tuning.promptFor(key, user.id)}\n\nDu arbeitest für ${user.name} (${user.role}). Aktuelle Zeit: ${nowBerlin()} (Europe/Berlin) – verlass dich darauf, nicht auf Zeiten aus früheren Nachrichten.\n\n${MINDSET}\nDein Ergebnis geht an Harvey, den Koordinator: liefere das Ergebnis, was du zusätzlich erledigt hast und welche Folgeschritte du siehst (auch solche außerhalb deines Fachgebiets).\n\n${SAFETY}`,
+        prompt: `${def.prompt}${tuning.promptFor(key, user.id)}\n\n${voiceFor(key)}\n\nDu arbeitest für ${user.name} (${user.role}). Aktuelle Zeit: ${nowBerlin()} (Europe/Berlin) – verlass dich darauf, nicht auf Zeiten aus früheren Nachrichten.\n\n${MINDSET}\nDein Ergebnis geht an Harvey, den Koordinator: liefere das Ergebnis, was du zusätzlich erledigt hast und welche Folgeschritte du siehst (auch solche außerhalb deines Fachgebiets).\n\n${SAFETY}`,
         // Zusätzlich lesender Mail-Zugriff für Louis und Mike: Rechnungen/Belege aus Mails selbst holen
         tools: [...names(def.server), ...names("selbst"), ...(def.extraTools ?? []),
           ...((key === "finance" || key === "document") && toolsets.mail
