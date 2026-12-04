@@ -512,7 +512,17 @@ export class FinTSProvider implements PaymentProvider {
         const response = await d.connection.send(request) as { segmentStrings: string[][][]; returnValues(): Map<string, { code: string; message: string; error?: boolean }>; success: boolean; errors: string[]; dialogId: string };
         d.dialogId = response.dialogId;
         d.msgNo++;
-        if (!response.success) throw new Error(`Error(s) in dialog: ${response.errors.join(", ")}`);
+        if (!response.success) {
+          // Rückmeldungen je Segment (HIRMS mit Bezugssegment) – zeigt, WELCHES Segment die Bank ablehnt
+          const names = new Map<string, string>();
+          for (const sg of segments) { const h = String(sg).split("+")[0].split(":"); names.set(h[1], h[0]); }
+          const per = response.segmentStrings.filter((sg) => sg[0]?.[0] === "HIRMS" || sg[0]?.[0] === "HIRMG").map((sg) => {
+            const ref = sg[0]?.[3];
+            const who = sg[0]?.[0] === "HIRMG" ? "Nachricht" : `Seg ${ref}${names.get(ref ?? "") ? ` ${names.get(ref ?? "")}` : ""}`;
+            return `${who}: ${sg.slice(1).map((d) => `${d[0]}${d[1] ? `(${d[1]})` : ""} ${d[2] ?? ""}${d.length > 3 ? ` [${d.slice(3).join("|")}]` : ""}`).join("; ")}`;
+          });
+          throw new Error(`Error(s) in dialog: ${per.join(" // ") || response.errors.join(", ")}`);
+        }
         return response;
       }
 
