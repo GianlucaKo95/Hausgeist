@@ -148,6 +148,16 @@ export function tanWithMedium(version: number, segmentReference: string, segNo: 
   return seg;
 }
 
+/**
+ * Text auf den SEPA-Zeichensatz bringen (Umlaute umschreiben, Sonderzeichen entfernen). Die Bibliothek
+ * erklärt das XML als UTF-8, verschickt die Nachricht aber als ISO-8859-1 – „ö“ macht das XML ungültig.
+ */
+export function sepaText(t: string, max: number): string {
+  const map: Record<string, string> = { ä: "ae", ö: "oe", ü: "ue", Ä: "Ae", Ö: "Oe", Ü: "Ue", ß: "ss", "€": "EUR", "&": "+" };
+  return t.replace(/[äöüÄÖÜß€&]/g, (c) => map[c]).normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^A-Za-z0-9/\-?:().,'+ ]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
 /** Name des aktiven TAN-Mediums aus einer HITAB-Antwort (rohe Segmente). */
 export function mediumFromHitab(segments: string[][][]): string | undefined {
   const hitab = segments.find((sg) => sg[0]?.[0] === "HITAB");
@@ -296,6 +306,7 @@ const NO_DECOUPLED =
  * der Hausgeist sieht und speichert niemals eine TAN.
  */
 export class FinTSProvider implements PaymentProvider {
+  private lastClient?: unknown;
   readonly name = "fints";
 
   constructor(private readonly config: Config) {}
@@ -348,6 +359,8 @@ export class FinTSProvider implements PaymentProvider {
       }
 
       private tanMedium?: string | null;
+      /** Kurzdiagnose zum letzten Überweisungsversuch (ohne Geheimnisse) */
+      hgDiag = "";
 
       /** Aktives TAN-Medium der Person bei der Bank (HKTAB) – einmal je Sitzung. */
       private async medium(): Promise<string | undefined> {
@@ -382,6 +395,9 @@ export class FinTSProvider implements PaymentProvider {
         const submission = pain.buildCreditTransferSubmission(request, account, descriptor) as Fints.CreditTransferSubmission & { xml: string; taskId?: string };
         const segments: unknown[] = [new fints.HKCCS({ segNo: 3, version: dd.hkccsVersion || 1, account, painDescriptor: descriptor, painMessage: submission.xml } as never)];
         if (dd.hktanVersion >= 6 && dd.tanMethods.length > 0) segments.push(tanWithMedium(dd.hktanVersion >= 7 ? 7 : dd.hktanVersion, "HKCCS", 4, medium));
+        const m0 = dd.tanMethods[0] as { securityFunction?: string; name?: string } | undefined;
+        this.hgDiag = `TAN-Medium ${medium ?? "–"}, Verfahren ${m0?.securityFunction ?? "?"}/${m0?.name ?? "?"}, HKTAN v${dd.hktanVersion}, HKCCS v${dd.hkccsVersion || 1}, ${String(descriptor).replace(/^.*(pain\.\d{3}\.\d{3}\.\d{2}).*$/, "$1")}`;
+        log.info(`Überweisung: ${this.hgDiag}`);
         try {
           const response = await dd.send((this as unknown as { createRequest(d: unknown, s: unknown[]): unknown }).createRequest(dialog, segments)) as unknown as { findSegment(c: unknown): { taskId?: string } | undefined };
           const ack = response.findSegment(fints.HICCS);
@@ -656,17 +672,18 @@ export class FinTSProvider implements PaymentProvider {
   async transfer(order: TransferOrder, hooks?: TransferHooks): Promise<TransferResult> {
     try {
       const { client } = this.client(order.bank, blzFromIban(order.fromIban));
+      this.lastClient = client;
       const list = await this.accounts(client, hooks);
       const account = list.find((a) => a.iban.replace(/\s+/g, "") === order.fromIban.replace(/\s+/g, ""));
       if (!account) return { status: "failed", error: `Das Konto ${order.fromIban} ist in diesem Bankzugang nicht freigeschaltet.` };
 
       const request: Fints.CreditTransferRequest = {
-        debtorName: order.debtorName,
-        creditor: { name: order.toName.slice(0, 70), iban: order.toIban.replace(/\s+/g, "") },
+        debtorName: sepaText(order.debtorName, 70),
+        creditor: { name: sepaText(order.toName, 70), iban: order.toIban.replace(/\s+/g, "") },
         amount: order.amountCents / 100,
         currency: "EUR",
-        endToEndId: order.endToEndId,
-        remittanceInformation: order.reference.slice(0, 140),
+        endToEndId: sepaText(order.endToEndId, 35).replace(/\s/g, "") || "NOTPROVIDED",
+        remittanceInformation: sepaText(order.reference, 140),
       };
       const result = await this.withApproval(client, () => client.creditTransfer(account, request), hooks);
       if ("value" in result) {
@@ -676,7 +693,8 @@ export class FinTSProvider implements PaymentProvider {
       log.info(`Überweisung nach App-Freigabe übermittelt: ${order.amountCents / 100} EUR an ${order.toName}`);
       return { status: "submitted", bankReference: order.endToEndId, needsBankApproval: false };
     } catch (e) {
-      const error = explain(e);
+      const diag = (this.lastClient as { hgDiag?: string } | undefined)?.hgDiag;
+      const error = `${explain(e)}${diag ? ` [${diag}]` : ""}`;
       log.error(`Überweisung fehlgeschlagen: ${error}`);
       return { status: "failed", error };
     }

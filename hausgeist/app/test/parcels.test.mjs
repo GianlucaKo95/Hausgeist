@@ -44,3 +44,9 @@ test("TAN-Medium aus HITAB und HKTAN mit Bezug HKCCS", () => {
   assert.deepEqual(tanWithMedium(7, "HKCCS", 4, "Mein iPhone").serialize(), ["4", "HKCCS", "", "", "", "", "", "", "", "", "Mein iPhone"]);
   assert.deepEqual(tanWithMedium(7, "HKCCS", 4).serialize(), ["4", "HKCCS"]);
 });
+
+import { sepaText } from "../dist/adapters/payment.js";
+test("Überweisungstexte im SEPA-Zeichensatz", () => {
+  assert.equal(sepaText("Kunden-Ref. 700001913115 - Annika u. Gianluca Köhni", 140), "Kunden-Ref. 700001913115 - Annika u. Gianluca Koehni");
+  assert.equal(sepaText("Wirtschaftsbetriebe Duisburg – AöR & Co", 70), "Wirtschaftsbetriebe Duisburg AoeR + Co");
+});
