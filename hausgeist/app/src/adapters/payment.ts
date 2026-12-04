@@ -474,10 +474,10 @@ export class FinTSProvider implements PaymentProvider {
 
       /** Aktives TAN-Medium der Person bei der Bank (HKTAB, Version 5 dann 4) – einmal je Sitzung. */
       private async medium(): Promise<string | undefined> {
-        if (this.hgTanMedium) { this.hgMediumNote = "aus Einstellungen"; return this.hgTanMedium; }
-        if (this.tanMedium !== undefined) return this.tanMedium ?? undefined;
+        // Bank fragen hat Vorrang (sie kennt die exakte Gerätebezeichnung); Einstellung nur als Ersatz
+        if (this.tanMedium !== undefined) return this.tanMedium ?? this.hgTanMedium ?? undefined;
         const notes: string[] = [];
-        for (const version of [5, 4]) {
+        for (const [version, withTan] of [[5, true], [4, true], [4, false]] as const) {
           const dialog = this.createDialog();
           try {
             await dialog.sync();
@@ -486,22 +486,22 @@ export class FinTSProvider implements PaymentProvider {
             const tab = new fints.HKTAB({ segNo: 3 }) as unknown as { version: number };
             tab.version = version;
             const segs: unknown[] = [tab];
-            if (dd.hktanVersion >= 6) segs.push(tanFor(dd.hktanVersion >= 7 ? 7 : 6, "HKTAB", 4));
+            if (withTan && dd.hktanVersion >= 6) segs.push(tanFor(dd.hktanVersion >= 7 ? 7 : 6, "HKTAB", 4));
             const res = await dd.send((this as unknown as { createRequest(d: unknown, s: unknown[]): unknown }).createRequest(dialog, segs)) as unknown as { segmentStrings: string[][][] };
             const hitab = res.segmentStrings.find((sg) => sg[0]?.[0] === "HITAB");
             this.tanMedium = mediumFromHitab(res.segmentStrings) ?? null;
-            notes.push(`HKTAB v${version}: ${this.tanMedium ? "ok" : hitab ? `HITAB ohne Namen (${JSON.stringify(hitab.slice(1)).slice(0, 160)})` : "keine HITAB-Antwort"}`);
+            notes.push(`HKTAB v${version}${withTan ? "" : " ohne HKTAN"}: ${this.tanMedium ? `„${this.tanMedium}“` : hitab ? `HITAB ohne Namen (${JSON.stringify(hitab.slice(1)).slice(0, 160)})` : "keine HITAB-Antwort"}`);
             if (this.tanMedium) break;
           } catch (e) {
-            notes.push(`HKTAB v${version}: ${(e instanceof Error ? e.message : String(e)).slice(0, 160)}`);
+            notes.push(`HKTAB v${version}${withTan ? "" : " ohne HKTAN"}: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}`);
             this.tanMedium = null;
           } finally {
             await dialog.end().catch(() => undefined);
           }
         }
-        this.hgMediumNote = notes.join("; ");
-        log.info(`TAN-Medium: ${this.tanMedium ?? "keins"} (${this.hgMediumNote})`);
-        return this.tanMedium ?? undefined;
+        this.hgMediumNote = `${notes.join("; ")}${!this.tanMedium && this.hgTanMedium ? " → Einstellung" : ""}`;
+        log.info(`TAN-Medium: ${this.tanMedium ?? this.hgTanMedium ?? "keins"} (${this.hgMediumNote})`);
+        return this.tanMedium ?? this.hgTanMedium ?? undefined;
       }
 
       /** Nächste Anfrage senden, ohne dass die Bibliothek bei „TAN nötig“ abbricht – wir werten selbst aus. */
