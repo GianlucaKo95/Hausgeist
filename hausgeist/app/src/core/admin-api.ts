@@ -106,6 +106,7 @@ function banksFor(config: Config, u: AppUser) {
       bank: b, name: info.name, default_url: dir?.url ?? info.url, blz: info.blz,
       login: config.bank_logins[b]?.login ?? "", url: config.bank_logins[b]?.url ?? "",
       pin_set: Boolean(config.bank_logins[b]?.pin), personal: Boolean(config.bank_logins[b]?.owner_id),
+      tan_medium: config.bank_logins[b]?.tan_medium ?? "",
     };
   });
 }
@@ -176,6 +177,7 @@ const BankLoginBody = z.object({
   url: z.string().url().or(z.literal("")).optional(),
   name: z.string().max(80).optional(),
   blz: z.string().regex(/^\d{8}$/).optional(),
+  tan_medium: z.string().max(60).optional(),
 });
 
 const MailboxBody = z.object({
@@ -700,7 +702,8 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       const pin = body.pin || config.bank_logins[bank]?.pin;
       if (!pin) throw new HttpError(400, "Bitte die PIN eingeben.");
       const prev = config.bank_logins[bank];
-      const next = { ...config.bank_logins, [bank]: { ...prev, login: body.login, pin, ...(body.name ? { name: body.name } : {}), ...(body.blz ? { blz: body.blz } : {}), url: body.url || undefined } };
+      const next = { ...config.bank_logins, [bank]: { ...prev, login: body.login, pin, ...(body.name ? { name: body.name } : {}), ...(body.blz ? { blz: body.blz } : {}), url: body.url || undefined,
+        ...(body.tan_medium !== undefined ? { tan_medium: body.tan_medium.trim() || undefined } : {}) } };
       await d.settings.update({ bank_logins: next });
       resetFintsStatus(config.dataDir, bank);
       await audit({ agent: "admin", action: "bank_login", level: 1, result: bank, user_id: user.id });

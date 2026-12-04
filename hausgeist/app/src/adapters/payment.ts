@@ -362,25 +362,39 @@ export class FinTSProvider implements PaymentProvider {
       /** Kurzdiagnose zum letzten Überweisungsversuch (ohne Geheimnisse) */
       hgDiag = "";
 
-      /** Aktives TAN-Medium der Person bei der Bank (HKTAB) – einmal je Sitzung. */
+      /** TAN-Medium aus den Einstellungen des Bankzugangs (hat Vorrang) */
+      hgTanMedium?: string;
+      hgMediumNote = "";
+
+      /** Aktives TAN-Medium der Person bei der Bank (HKTAB, Version 5 dann 4) – einmal je Sitzung. */
       private async medium(): Promise<string | undefined> {
+        if (this.hgTanMedium) { this.hgMediumNote = "aus Einstellungen"; return this.hgTanMedium; }
         if (this.tanMedium !== undefined) return this.tanMedium ?? undefined;
-        const dialog = this.createDialog();
-        try {
-          await dialog.sync();
-          await dialog.init();
-          const dd = dialog as unknown as DialogInternals;
-          const segs: unknown[] = [new fints.HKTAB({ segNo: 3 })];
-          if (dd.hktanVersion >= 6) segs.push(tanFor(dd.hktanVersion >= 7 ? 7 : 6, "HKTAB", 4));
-          const res = await dd.send((this as unknown as { createRequest(d: unknown, s: unknown[]): unknown }).createRequest(dialog, segs)) as unknown as { segmentStrings: string[][][] };
-          this.tanMedium = mediumFromHitab(res.segmentStrings) ?? null;
-          log.info(`TAN-Medium: ${this.tanMedium ?? "keins gemeldet"}`);
-        } catch (e) {
-          log.warn(`TAN-Medien nicht abrufbar: ${e instanceof Error ? e.message : e}`);
-          this.tanMedium = null;
-        } finally {
-          await dialog.end().catch(() => undefined);
+        const notes: string[] = [];
+        for (const version of [5, 4]) {
+          const dialog = this.createDialog();
+          try {
+            await dialog.sync();
+            await dialog.init();
+            const dd = dialog as unknown as DialogInternals;
+            const tab = new fints.HKTAB({ segNo: 3 }) as unknown as { version: number };
+            tab.version = version;
+            const segs: unknown[] = [tab];
+            if (dd.hktanVersion >= 6) segs.push(tanFor(dd.hktanVersion >= 7 ? 7 : 6, "HKTAB", 4));
+            const res = await dd.send((this as unknown as { createRequest(d: unknown, s: unknown[]): unknown }).createRequest(dialog, segs)) as unknown as { segmentStrings: string[][][] };
+            const hitab = res.segmentStrings.find((sg) => sg[0]?.[0] === "HITAB");
+            this.tanMedium = mediumFromHitab(res.segmentStrings) ?? null;
+            notes.push(`HKTAB v${version}: ${this.tanMedium ? "ok" : hitab ? `HITAB ohne Namen (${JSON.stringify(hitab.slice(1)).slice(0, 160)})` : "keine HITAB-Antwort"}`);
+            if (this.tanMedium) break;
+          } catch (e) {
+            notes.push(`HKTAB v${version}: ${(e instanceof Error ? e.message : String(e)).slice(0, 160)}`);
+            this.tanMedium = null;
+          } finally {
+            await dialog.end().catch(() => undefined);
+          }
         }
+        this.hgMediumNote = notes.join("; ");
+        log.info(`TAN-Medium: ${this.tanMedium ?? "keins"} (${this.hgMediumNote})`);
         return this.tanMedium ?? undefined;
       }
 
@@ -396,7 +410,7 @@ export class FinTSProvider implements PaymentProvider {
         const segments: unknown[] = [new fints.HKCCS({ segNo: 3, version: dd.hkccsVersion || 1, account, painDescriptor: descriptor, painMessage: submission.xml } as never)];
         if (dd.hktanVersion >= 6 && dd.tanMethods.length > 0) segments.push(tanWithMedium(dd.hktanVersion >= 7 ? 7 : dd.hktanVersion, "HKCCS", 4, medium));
         const m0 = dd.tanMethods[0] as { securityFunction?: string; name?: string } | undefined;
-        this.hgDiag = `TAN-Medium ${medium ?? "–"}, Verfahren ${m0?.securityFunction ?? "?"}/${m0?.name ?? "?"}, HKTAN v${dd.hktanVersion}, HKCCS v${dd.hkccsVersion || 1}, ${String(descriptor).replace(/^.*(pain\.\d{3}\.\d{3}\.\d{2}).*$/, "$1")}`;
+        this.hgDiag = `TAN-Medium ${medium ?? "–"} (${this.hgMediumNote || "?"}), Verfahren ${m0?.securityFunction ?? "?"}/${m0?.name ?? "?"}, HKTAN v${dd.hktanVersion}, HKCCS v${dd.hkccsVersion || 1}, ${String(descriptor).replace(/^.*(pain\.\d{3}\.\d{3}\.\d{2}).*$/, "$1")}`;
         log.info(`Überweisung: ${this.hgDiag}`);
         try {
           const response = await dd.send((this as unknown as { createRequest(d: unknown, s: unknown[]): unknown }).createRequest(dialog, segments)) as unknown as { findSegment(c: unknown): { taskId?: string } | undefined };
@@ -519,6 +533,7 @@ export class FinTSProvider implements PaymentProvider {
       decoupledTanConfig: { maxStatusRequests: 100, waitBeforeFirstStatusRequest: 5000, waitBetweenStatusRequests: 3000, totalTimeout: 10 * 60_000 },
     });
     (client as unknown as { hgSystemKey: string }).hgSystemKey = systemKey;
+    (client as unknown as { hgTanMedium?: string }).hgTanMedium = (login as { tan_medium?: string }).tan_medium || undefined;
     return { client, state };
   }
 

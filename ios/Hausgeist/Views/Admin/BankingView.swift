@@ -164,6 +164,7 @@ struct BankLoginForm: View {
     @State private var login = ""
     @State private var pin = ""
     @State private var url = ""
+    @State private var tanMedium = ""
     @State private var busy = false
     @State private var testing = false
     @State private var result: BankTestResult?
@@ -184,7 +185,8 @@ struct BankLoginForm: View {
     private var payload: BankLoginSave {
         BankLoginSave(login: login.trimmingCharacters(in: .whitespaces), pin: pin.isEmpty ? nil : pin,
                       url: url.isEmpty ? nil : url, fints_product_id: productId.isEmpty ? nil : productId,
-                      name: bank.name, blz: bank.blz, personal: isNew && admin ? onlyMe : nil)
+                      name: bank.name, blz: bank.blz, personal: isNew && admin ? onlyMe : nil,
+                      tan_medium: tanMedium.trimmingCharacters(in: .whitespaces))
     }
 
     var body: some View {
@@ -232,10 +234,14 @@ struct BankLoginForm: View {
                     }
                 }
 
-                Section("Erweitert") {
+                Section {
                     TextField(bank.default_url, text: $url)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                         .font(.callout)
+                    TextField("TAN-Medium, z. B. „iPhone von Luca“", text: $tanMedium)
+                        .autocorrectionDisabled()
+                } header: { Text("Erweitert") } footer: {
+                    Text("TAN-Medium: nur nötig, wenn Überweisungen ohne TAN-Anfrage abbrechen. Der Name steht im Online-Banking unter den pushTAN-Verbindungen bzw. TAN-Verfahren.")
                 }
 
                 if !isNew {
@@ -257,6 +263,7 @@ struct BankLoginForm: View {
             .onAppear {
                 login = bank.login
                 url = bank.url
+                tanMedium = bank.tan_medium ?? ""
             }
         }
     }

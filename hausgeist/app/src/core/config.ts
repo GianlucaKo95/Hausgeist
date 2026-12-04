@@ -44,6 +44,8 @@ const BankLogin = z.object({
   blz: z.string().regex(/^\d{8}$/).optional(),
   /** Persönlicher Zugang: nur diese Person (Benutzer-ID) sieht und nutzt ihn. Ohne = Haushalt (Admin). */
   owner_id: z.string().uuid().optional(),
+  /** Bezeichnung des TAN-Mediums (z. B. Gerätename in der S-pushTAN-App), falls die Bank es verlangt und nicht meldet */
+  tan_medium: z.string().max(60).optional(),
 });
 export type BankLoginConfig = z.infer<typeof BankLogin>;
 const BankLogins = z.record(z.string().regex(BANK_KEY), BankLogin);

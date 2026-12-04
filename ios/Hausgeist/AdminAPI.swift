@@ -152,6 +152,7 @@ struct BankLogin: Codable, Identifiable, Hashable {
     var blz: String? = nil
     /// Persönlicher Zugang (nur für diese Person sichtbar)
     var personal: Bool? = nil
+    var tan_medium: String? = nil
 }
 
 struct BankLoginSave: Encodable {
@@ -164,6 +165,7 @@ struct BankLoginSave: Encodable {
     var async: Bool? = nil
     /// Nur beim Anlegen durch den Admin: Zugang nur für mich
     var personal: Bool? = nil
+    var tan_medium: String? = nil
 }
 
 /// Eigener iCloud-Kalender (nur für mich sichtbar).
