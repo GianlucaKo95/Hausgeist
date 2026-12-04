@@ -184,7 +184,6 @@ export function buildPain001v09(req: { debtorName: string; creditor: { name: str
   account: { iban: string; bic?: string }, now = new Date()): string {
   const id = `HG${now.toISOString().replace(/\D/g, "").slice(0, 17)}`;
   const amount = req.amount.toFixed(2);
-  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(now);
   const created = now.toISOString().slice(0, 19);
   const agent = (bic?: string) => bic ? `<FinInstnId><BICFI>${xmlEsc(bic)}</BICFI></FinInstnId>` : `<FinInstnId><Othr><Id>NOTPROVIDED</Id></Othr></FinInstnId>`;
   return [
@@ -194,7 +193,8 @@ export function buildPain001v09(req: { debtorName: string; creditor: { name: str
     `<GrpHdr><MsgId>${id}</MsgId><CreDtTm>${created}</CreDtTm><NbOfTxs>1</NbOfTxs><CtrlSum>${amount}</CtrlSum><InitgPty><Nm>${xmlEsc(req.debtorName)}</Nm></InitgPty></GrpHdr>`,
     `<PmtInf><PmtInfId>${id}</PmtInfId><PmtMtd>TRF</PmtMtd><BtchBookg>false</BtchBookg><NbOfTxs>1</NbOfTxs><CtrlSum>${amount}</CtrlSum>`,
     "<PmtTpInf><SvcLvl><Cd>SEPA</Cd></SvcLvl></PmtTpInf>",
-    `<ReqdExctnDt><Dt>${day}</Dt></ReqdExctnDt>`,
+    // Einzelüberweisung ohne Termin: laut DK-Anlage 3 „nicht belegt“ = 1999-01-01 (sonst 9150 „Ausführungsdatum darf nicht belegt werden“)
+    `<ReqdExctnDt><Dt>1999-01-01</Dt></ReqdExctnDt>`,
     `<Dbtr><Nm>${xmlEsc(req.debtorName)}</Nm></Dbtr><DbtrAcct><Id><IBAN>${xmlEsc(account.iban)}</IBAN></Id></DbtrAcct><DbtrAgt>${agent(account.bic)}</DbtrAgt><ChrgBr>SLEV</ChrgBr>`,
     `<CdtTrfTxInf><PmtId><EndToEndId>${xmlEsc(req.endToEndId || "NOTPROVIDED")}</EndToEndId></PmtId><Amt><InstdAmt Ccy="EUR">${amount}</InstdAmt></Amt>`,
     req.creditor.bic ? `<CdtrAgt>${agent(req.creditor.bic)}</CdtrAgt>` : "",

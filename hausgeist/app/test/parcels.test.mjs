@@ -74,7 +74,7 @@ test("pain.001.001.09: BICFI und Ausführungsdatum mit Dt", () => {
   const x = buildPain001v09({ debtorName: "A & B", creditor: { name: "C", iban: "DE62350500000200115566" }, amount: 1, remittanceInformation: "R" }, { iban: "DE77350500001300737242", bic: "DUISDE33XXX" });
   assert.match(x, /pain\.001\.001\.09/);
   assert.match(x, /<BICFI>DUISDE33XXX<\/BICFI>/);
-  assert.match(x, /<ReqdExctnDt><Dt>\d{4}-\d{2}-\d{2}<\/Dt><\/ReqdExctnDt>/);
+  assert.match(x, /<ReqdExctnDt><Dt>1999-01-01<\/Dt><\/ReqdExctnDt>/);
   assert.match(x, /A &amp; B/);
   assert.match(x, /<InstdAmt Ccy="EUR">1\.00<\/InstdAmt>/);
 });
