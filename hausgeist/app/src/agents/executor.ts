@@ -26,7 +26,7 @@ export class Executor {
       log.error(`Freigabe ${approvalId} nicht freigegeben – Abbruch`);
       return;
     }
-    const { data: inv } = await db().from("invoices").select("id, issuer, status").eq("id", a.invoice_id).single();
+    const { data: inv } = await db().from("invoices").select("id, issuer, status, review_note").eq("id", a.invoice_id).single();
     const { data: account } = a.account_id
       ? await db().from("accounts").select("iban, label, bank, holder_id").eq("id", a.account_id).single()
       : { data: null };
@@ -61,6 +61,7 @@ export class Executor {
       amountCents: a.amount_cents,
       reference: a.reference ?? "",
       endToEndId: randomUUID().replace(/-/g, "").slice(0, 35),
+      acceptNameMismatch: String((inv as { review_note?: string | null }).review_note ?? "").includes("[Namensabgleich bestätigt]"),
     }, {
       onBankApproval: (text) =>
         notifyDecider("Bitte in der Banking-App freigeben", `${inv.issuer}: ${formatEuro(a.amount_cents)} von ${account.label}. ${text}`.trim()),

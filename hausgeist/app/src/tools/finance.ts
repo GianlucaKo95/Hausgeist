@@ -174,9 +174,11 @@ export function financeTools(ctx: ToolContext) {
       due_date: z.string().optional().describe("JJJJ-MM-TT"),
       account: z.string().optional().describe("Wunschkonto, z. B. DKB"),
       category: z.string().optional(),
+      name_mismatch_ok: z.boolean().default(false).describe("Nur wenn der Namensabgleich der Bank vorher abwich (Name passt nicht/ungefähr) und der Nutzer ausdrücklich sagt, es soll trotzdem raus"),
     }, safe(async (a) => {
       requireAdult(ctx);
       const r = await ctx.finance.createPaymentRequest({
+        acceptNameMismatch: a.name_mismatch_ok,
         source: "chat", sha: `manual:${randomUUID()}`, issuer: a.payee, iban: a.iban,
         amount_cents: Math.round(a.amount_euro * 100), reference: a.reference, due_date: a.due_date ?? null,
         accountLabel: a.account ?? null, category: a.category ?? null, requestedBy: ctx.user,

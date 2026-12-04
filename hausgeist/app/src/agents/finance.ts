@@ -38,6 +38,8 @@ export interface PaymentInput {
   suspicious?: string | null;
   accountLabel?: string | null; // Wunschkonto (Chat)
   requestedBy?: AppUser | null;
+  /** Namensabgleich der Bank ergab Abweichung, die Person will trotzdem überweisen */
+  acceptNameMismatch?: boolean;
 }
 
 /**
@@ -83,6 +85,7 @@ export class FinanceAgent {
     const account = wanted ?? suggestAccount(all, input.recipient_name ?? null, payee?.default_account_id ?? null, input.requestedBy?.id ?? null);
     if (!account) warnings.push("Kein Zahlerkonto gefunden – bitte Konten anlegen");
     if (input.requestedBy) warnings.push(`Angefragt von ${input.requestedBy.name}`);
+    if (input.acceptNameMismatch) warnings.push("[Namensabgleich bestätigt]");
 
     const reference = input.reference ?? input.invoice_number ?? null;
     const { data: invoice, error } = await db()

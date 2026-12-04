@@ -57,3 +57,14 @@ test("SEPA-Kennung wird für FinTS maskiert (idempotent)", () => {
   assert.equal(finTsEscape("urn:iso:std:iso:20022:tech:xsd:pain.001.001.03"), "urn?:iso?:std?:iso?:20022?:tech?:xsd?:pain.001.001.03");
   assert.equal(finTsEscape("urn?:iso?:std"), "urn?:iso?:std");
 });
+
+import { vopParams, vopResult } from "../dist/adapters/payment.js";
+test("Namensabgleich: Parameter und Ergebnis lesen", () => {
+  const bpd = [[["HIVPPS", "40", "1", "4"], ["1"], ["1"], ["0"], ["1", "N", "V", "N", "N", "sepade.pain.002.001.10.xsd", "HKCCS", "HKIPZ"]]];
+  assert.deepEqual(vopParams(bpd), { format: "sepade.pain.002.001.10.xsd", orders: ["HKCCS", "HKIPZ"] });
+  const res = [[["HIVPP", "5", "1", "3"], ["VOPID123"], [""], [""], [""], [""], ["DE62...", "", "Wirtschaftsbetriebe Duisburg AoeR", "", "RVMC", ""], ["Hinweis"], ["2"]]];
+  const v = vopResult(res);
+  assert.equal(v.vopId, "VOPID123");
+  assert.equal(v.result, "RVMC");
+  assert.equal(v.closeName, "Wirtschaftsbetriebe Duisburg AoeR");
+});
