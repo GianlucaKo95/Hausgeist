@@ -417,6 +417,10 @@ export class FinTSProvider implements PaymentProvider {
         if (dd.hktanVersion >= 6 && dd.tanMethods.length > 0) segments.push(tanWithMedium(dd.hktanVersion >= 7 ? 7 : dd.hktanVersion, "HKCCS", 4, medium, { iban: account.iban, bic: account.bic }));
         const m0 = dd.tanMethods[0] as { securityFunction?: string; name?: string } | undefined;
         this.hgDiag = `TAN-Medium ${medium ?? "–"} (${this.hgMediumNote || "?"}), Verfahren ${m0?.securityFunction ?? "?"}/${m0?.name ?? "?"}, HKTAN v${dd.hktanVersion}, HKCCS v${dd.hkccsVersion || 1}, Konto im HKTAN, BIC ${account.bic ? "ja" : "fehlt"}, ${String(descriptor).replace(/^.*(pain\.\d{3}\.\d{3}\.\d{2}).*$/, "$1")}`;
+        // Aufbau ohne Geheimnisse: HKTAN vollständig, HKCCS nur Kopf und Konto (kein XML)
+        const tanStr = segments[1] ? String(segments[1]) : "–";
+        const ccsHead = String(segments[0]).split("+").slice(0, 3).join("+");
+        this.hgDiag += ` | ${ccsHead}+… | ${tanStr}`;
         log.info(`Überweisung: ${this.hgDiag}`);
         try {
           const response = await dd.send((this as unknown as { createRequest(d: unknown, s: unknown[]): unknown }).createRequest(dialog, segments)) as unknown as { findSegment(c: unknown): { taskId?: string } | undefined };
