@@ -174,6 +174,36 @@ export function finTsEscape(t: string): string {
   return t.replace(/\?(?=[?:+'@])/g, "\u0000").replace(/[?:+'@]/g, "?$&").replace(/\u0000\?/g, "?");
 }
 
+const xmlEsc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+
+/**
+ * SEPA-Überweisung im aktuellen Format pain.001.001.09 (DK-Anlage 3 ab Version 3.9, mit Namensabgleich).
+ * Die Bibliothek kann nur pain.001.001.03; mit Namensabgleich antwortet die Sparkasse darauf mit 9000.
+ */
+export function buildPain001v09(req: { debtorName: string; creditor: { name: string; iban: string; bic?: string }; amount: number; endToEndId?: string; remittanceInformation?: string },
+  account: { iban: string; bic?: string }, now = new Date()): string {
+  const id = `HG${now.toISOString().replace(/\D/g, "").slice(0, 17)}`;
+  const amount = req.amount.toFixed(2);
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(now);
+  const created = now.toISOString().slice(0, 19);
+  const agent = (bic?: string) => bic ? `<FinInstnId><BICFI>${xmlEsc(bic)}</BICFI></FinInstnId>` : `<FinInstnId><Othr><Id>NOTPROVIDED</Id></Othr></FinInstnId>`;
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.09" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="urn:iso:std:iso:20022:tech:xsd:pain.001.001.09 pain.001.001.09.xsd">',
+    "<CstmrCdtTrfInitn>",
+    `<GrpHdr><MsgId>${id}</MsgId><CreDtTm>${created}</CreDtTm><NbOfTxs>1</NbOfTxs><CtrlSum>${amount}</CtrlSum><InitgPty><Nm>${xmlEsc(req.debtorName)}</Nm></InitgPty></GrpHdr>`,
+    `<PmtInf><PmtInfId>${id}</PmtInfId><PmtMtd>TRF</PmtMtd><BtchBookg>false</BtchBookg><NbOfTxs>1</NbOfTxs><CtrlSum>${amount}</CtrlSum>`,
+    "<PmtTpInf><SvcLvl><Cd>SEPA</Cd></SvcLvl></PmtTpInf>",
+    `<ReqdExctnDt><Dt>${day}</Dt></ReqdExctnDt>`,
+    `<Dbtr><Nm>${xmlEsc(req.debtorName)}</Nm></Dbtr><DbtrAcct><Id><IBAN>${xmlEsc(account.iban)}</IBAN></Id></DbtrAcct><DbtrAgt>${agent(account.bic)}</DbtrAgt><ChrgBr>SLEV</ChrgBr>`,
+    `<CdtTrfTxInf><PmtId><EndToEndId>${xmlEsc(req.endToEndId || "NOTPROVIDED")}</EndToEndId></PmtId><Amt><InstdAmt Ccy="EUR">${amount}</InstdAmt></Amt>`,
+    req.creditor.bic ? `<CdtrAgt>${agent(req.creditor.bic)}</CdtrAgt>` : "",
+    `<Cdtr><Nm>${xmlEsc(req.creditor.name)}</Nm></Cdtr><CdtrAcct><Id><IBAN>${xmlEsc(req.creditor.iban)}</IBAN></Id></CdtrAcct>`,
+    req.remittanceInformation ? `<RmtInf><Ustrd>${xmlEsc(req.remittanceInformation)}</Ustrd></RmtInf>` : "",
+    "</CdtTrfTxInf></PmtInf></CstmrCdtTrfInitn></Document>",
+  ].join("");
+}
+
 /** Selbst gebautes Segment (für HKVPP/HKVPA, die die Bibliothek nicht kennt). */
 class RawSegment {
   constructor(readonly type: string, readonly segNo: number, readonly version: number, private readonly body: string) {}
@@ -505,8 +535,12 @@ export class FinTSProvider implements PaymentProvider {
         await dialog.sync();
         await dialog.init();
         const dd = dialog as unknown as DialogInternals & { painFormats: string[]; hkccsVersion?: number; tanMethods: unknown[]; hgVop?: { format: string; orders: string[]; version: number } };
-        const descriptor = pain.selectPain001Descriptor(dd.painFormats);
-        const submission = pain.buildCreditTransferSubmission(request, account, descriptor) as Fints.CreditTransferSubmission & { xml: string; taskId?: string };
+        // Neues Format pain.001.001.09 bevorzugen, wenn die Bank es anbietet (Pflicht im Zusammenspiel mit dem Namensabgleich)
+        const v09 = dd.painFormats.find((f) => String(f).includes("pain.001.001.09"));
+        const descriptor = v09 ?? pain.selectPain001Descriptor(dd.painFormats);
+        const submission = (v09
+          ? { xml: buildPain001v09(request as never, account as never) }
+          : pain.buildCreditTransferSubmission(request, account, descriptor)) as Fints.CreditTransferSubmission & { xml: string; taskId?: string };
         const tanVersion = dd.hktanVersion >= 7 ? 7 : dd.hktanVersion;
         const vop = dd.hgVop && (dd.hgVop.orders.length === 0 || dd.hgVop.orders.includes("HKCCS")) ? dd.hgVop : null;
         const accept = (this as unknown as { hgAcceptMismatch?: boolean }).hgAcceptMismatch === true;
