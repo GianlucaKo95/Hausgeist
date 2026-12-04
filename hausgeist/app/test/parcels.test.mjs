@@ -42,6 +42,7 @@ test("TAN-Medium aus HITAB und HKTAN mit Bezug HKCCS", () => {
   const segs = [[["HITAB", "4", "4", "3"], ["0"], ["M", "1", "", "", "", "", "", "", "", "", "", "", "Mein iPhone", ""]]];
   assert.equal(mediumFromHitab(segs), "Mein iPhone");
   assert.deepEqual(tanWithMedium(7, "HKCCS", 4, "Mein iPhone").serialize(), ["4", "HKCCS", "", "", "", "", "", "", "", "", "Mein iPhone"]);
+  assert.deepEqual(tanWithMedium(7, "HKCCS", 4, "Mein iPhone", { iban: "DE1", bic: "B" }).serialize()[2], ["DE1", "B"]);
   assert.deepEqual(tanWithMedium(7, "HKCCS", 4).serialize(), ["4", "HKCCS"]);
 });
 

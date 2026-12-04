@@ -142,9 +142,15 @@ function tanFor(version: number, segmentReference: string, segNo: number): unkno
  * Die Bibliothek setzte dort den Namen des TAN-Verfahrens („pushTAN 2.0“) ein bzw. ohne Medium „HKIDN“
  * als Bezug – die Sparkasse antwortet darauf mit 9050/9110 („Signatur fehlerhaft“, „unerwarteter Aufbau“).
  */
-export function tanWithMedium(version: number, segmentReference: string, segNo: number, medium?: string): unknown {
+export function tanWithMedium(version: number, segmentReference: string, segNo: number, medium?: string, account?: { iban: string; bic?: string }): unknown {
   const seg = new fints.HKTAN({ segNo, version, process: "4", segmentReference }) as unknown as { serialize: () => unknown[] };
-  seg.serialize = () => (medium && version >= 6 ? ["4", segmentReference, "", "", "", "", "", "", "", "", medium] : ["4", segmentReference]);
+  // Wie python-fints: Auftraggeberkonto (IBAN:BIC) mitgeben, wenn der Auftrag ein Konto hat
+  const acc = account?.iban ? [account.iban, account.bic ?? ""] : "";
+  seg.serialize = () => {
+    if (version < 6) return ["4", segmentReference];
+    if (medium) return ["4", segmentReference, acc, "", "", "", "", "", "", "", medium];
+    return acc ? ["4", segmentReference, acc] : ["4", segmentReference];
+  };
   return seg;
 }
 
@@ -408,9 +414,9 @@ export class FinTSProvider implements PaymentProvider {
         const descriptor = pain.selectPain001Descriptor(dd.painFormats);
         const submission = pain.buildCreditTransferSubmission(request, account, descriptor) as Fints.CreditTransferSubmission & { xml: string; taskId?: string };
         const segments: unknown[] = [new fints.HKCCS({ segNo: 3, version: dd.hkccsVersion || 1, account, painDescriptor: descriptor, painMessage: submission.xml } as never)];
-        if (dd.hktanVersion >= 6 && dd.tanMethods.length > 0) segments.push(tanWithMedium(dd.hktanVersion >= 7 ? 7 : dd.hktanVersion, "HKCCS", 4, medium));
+        if (dd.hktanVersion >= 6 && dd.tanMethods.length > 0) segments.push(tanWithMedium(dd.hktanVersion >= 7 ? 7 : dd.hktanVersion, "HKCCS", 4, medium, { iban: account.iban, bic: account.bic }));
         const m0 = dd.tanMethods[0] as { securityFunction?: string; name?: string } | undefined;
-        this.hgDiag = `TAN-Medium ${medium ?? "–"} (${this.hgMediumNote || "?"}), Verfahren ${m0?.securityFunction ?? "?"}/${m0?.name ?? "?"}, HKTAN v${dd.hktanVersion}, HKCCS v${dd.hkccsVersion || 1}, ${String(descriptor).replace(/^.*(pain\.\d{3}\.\d{3}\.\d{2}).*$/, "$1")}`;
+        this.hgDiag = `TAN-Medium ${medium ?? "–"} (${this.hgMediumNote || "?"}), Verfahren ${m0?.securityFunction ?? "?"}/${m0?.name ?? "?"}, HKTAN v${dd.hktanVersion}, HKCCS v${dd.hkccsVersion || 1}, Konto im HKTAN, BIC ${account.bic ? "ja" : "fehlt"}, ${String(descriptor).replace(/^.*(pain\.\d{3}\.\d{3}\.\d{2}).*$/, "$1")}`;
         log.info(`Überweisung: ${this.hgDiag}`);
         try {
           const response = await dd.send((this as unknown as { createRequest(d: unknown, s: unknown[]): unknown }).createRequest(dialog, segments)) as unknown as { findSegment(c: unknown): { taskId?: string } | undefined };
