@@ -69,7 +69,7 @@ export class FinanceAgent {
     const dupKey = duplicateKey({ issuer: input.issuer, invoice_number: input.invoice_number ?? null, iban, amount_cents: input.amount_cents, invoice_date: input.invoice_date ?? null });
     // Doppelrechnung nur, wenn dieselbe Rechnung schon zur Freigabe liegt oder bezahlt ist – abgelehnte und
     // zurückgehaltene Versuche (z. B. falsches Konto, erneuter Anlauf) zählen nicht
-    const { data: dups } = await db().from("invoices").select("id").eq("duplicate_key", dupKey).not("status", "in", "(rejected,needs_review)").limit(1);
+    const { data: dups } = await db().from("invoices").select("id").eq("duplicate_key", dupKey).not("status", "in", "(rejected,needs_review,failed)").limit(1);
     if (dups && dups.length > 0) {
       const id = await this.needsReview(input, iban, "Mögliche Doppelrechnung", admins, dupKey, pStatus);
       return { status: "needs_review", message: "Sieht nach einer Doppelrechnung aus – zur Prüfung beim Admin.", invoiceId: id };

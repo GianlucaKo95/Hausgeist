@@ -9,6 +9,10 @@ import { logger } from "../core/log.js";
 const log = logger("payment");
 const require = createRequire(import.meta.url);
 const fints = require("fints-lib") as typeof Fints;
+const pain = require(require.resolve("fints-lib/dist/pain.js")) as {
+  selectPain001Descriptor(formats: string[]): unknown;
+  buildCreditTransferSubmission(req: unknown, account: unknown, descriptor: unknown): unknown;
+};
 // Bild-/Flicker-Daten einer TAN-Abfrage (HHD_UC) tolerant lesen: Die apoBank schickt dort Daten, die nicht
 // dem Matrix-Format entsprechen – die Bibliothek las dann über das Pufferende hinaus
 // („Attempt to access memory outside buffer bounds“) und brach den ganzen Abruf ab, statt die Freigabe anzufordern.
@@ -131,6 +135,28 @@ function tanFor(version: number, segmentReference: string, segNo: number): unkno
   const seg = new fints.HKTAN({ segNo, version, process: "4", segmentReference }) as unknown as { serialize: () => unknown[] };
   seg.serialize = () => ["4", segmentReference];
   return seg;
+}
+
+/**
+ * HKTAN (Prozess 4) für einen Auftrag, mit der Bezeichnung des TAN-Mediums (z. B. „iPhone Luca“).
+ * Die Bibliothek setzte dort den Namen des TAN-Verfahrens („pushTAN 2.0“) ein bzw. ohne Medium „HKIDN“
+ * als Bezug – die Sparkasse antwortet darauf mit 9050/9110 („Signatur fehlerhaft“, „unerwarteter Aufbau“).
+ */
+export function tanWithMedium(version: number, segmentReference: string, segNo: number, medium?: string): unknown {
+  const seg = new fints.HKTAN({ segNo, version, process: "4", segmentReference }) as unknown as { serialize: () => unknown[] };
+  seg.serialize = () => (medium && version >= 6 ? ["4", segmentReference, "", "", "", "", "", "", "", "", medium] : ["4", segmentReference]);
+  return seg;
+}
+
+/** Name des aktiven TAN-Mediums aus einer HITAB-Antwort (rohe Segmente). */
+export function mediumFromHitab(segments: string[][][]): string | undefined {
+  const hitab = segments.find((sg) => sg[0]?.[0] === "HITAB");
+  if (!hitab) return undefined;
+  const pick = (deg: string[]) => deg.slice(2).find((f) => f && f.length >= 3 && !/^\d+$/.test(f) && !/^\d{8}$/.test(f));
+  const degs = hitab.slice(2);
+  const active = degs.find((d) => d[1] === "1" && pick(d));
+  const any = active ?? degs.find((d) => pick(d));
+  return any ? pick(any) : undefined;
 }
 
 /**
@@ -319,6 +345,53 @@ export class FinTSProvider implements PaymentProvider {
         const hispa = response.findSegment(fints.HISPA);
         if (!hispa) throw new Error("Die Bank hat keine Kontenliste geliefert.");
         return hispa.accounts;
+      }
+
+      private tanMedium?: string | null;
+
+      /** Aktives TAN-Medium der Person bei der Bank (HKTAB) – einmal je Sitzung. */
+      private async medium(): Promise<string | undefined> {
+        if (this.tanMedium !== undefined) return this.tanMedium ?? undefined;
+        const dialog = this.createDialog();
+        try {
+          await dialog.sync();
+          await dialog.init();
+          const dd = dialog as unknown as DialogInternals;
+          const segs: unknown[] = [new fints.HKTAB({ segNo: 3 })];
+          if (dd.hktanVersion >= 6) segs.push(tanFor(dd.hktanVersion >= 7 ? 7 : 6, "HKTAB", 4));
+          const res = await dd.send((this as unknown as { createRequest(d: unknown, s: unknown[]): unknown }).createRequest(dialog, segs)) as unknown as { segmentStrings: string[][][] };
+          this.tanMedium = mediumFromHitab(res.segmentStrings) ?? null;
+          log.info(`TAN-Medium: ${this.tanMedium ?? "keins gemeldet"}`);
+        } catch (e) {
+          log.warn(`TAN-Medien nicht abrufbar: ${e instanceof Error ? e.message : e}`);
+          this.tanMedium = null;
+        } finally {
+          await dialog.end().catch(() => undefined);
+        }
+        return this.tanMedium ?? undefined;
+      }
+
+      /** Überweisung mit korrektem HKTAN (Bezug HKCCS, echtes TAN-Medium). */
+      override async creditTransfer(account: Fints.SEPAAccount, request: Fints.CreditTransferRequest): Promise<Fints.CreditTransferSubmission> {
+        const medium = await this.medium();
+        const dialog = this.createDialog();
+        await dialog.sync();
+        await dialog.init();
+        const dd = dialog as unknown as DialogInternals & { painFormats: string[]; hkccsVersion?: number; tanMethods: unknown[] };
+        const descriptor = pain.selectPain001Descriptor(dd.painFormats);
+        const submission = pain.buildCreditTransferSubmission(request, account, descriptor) as Fints.CreditTransferSubmission & { xml: string; taskId?: string };
+        const segments: unknown[] = [new fints.HKCCS({ segNo: 3, version: dd.hkccsVersion || 1, account, painDescriptor: descriptor, painMessage: submission.xml } as never)];
+        if (dd.hktanVersion >= 6 && dd.tanMethods.length > 0) segments.push(tanWithMedium(dd.hktanVersion >= 7 ? 7 : dd.hktanVersion, "HKCCS", 4, medium));
+        try {
+          const response = await dd.send((this as unknown as { createRequest(d: unknown, s: unknown[]): unknown }).createRequest(dialog, segments)) as unknown as { findSegment(c: unknown): { taskId?: string } | undefined };
+          const ack = response.findSegment(fints.HICCS);
+          if (ack?.taskId) submission.taskId = ack.taskId;
+          await dialog.end();
+          return submission;
+        } catch (e) {
+          if (e instanceof fints.TanRequiredError) (e as unknown as { creditTransferSubmission?: unknown }).creditTransferSubmission = submission;
+          throw e;
+        }
       }
 
       /**

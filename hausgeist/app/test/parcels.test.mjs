@@ -36,3 +36,11 @@ test("Dateityp wird am Inhalt erkannt, nicht am Namen", () => {
   assert.equal(sniffMime(Buffer.from("%PDF-1.7 xxxxxxxxxxxxxxxx"), "image/jpeg"), "application/pdf");
   assert.equal(sniffMime(Buffer.from("unbekannt-unbekannt"), "application/pdf"), "application/pdf");
 });
+
+import { mediumFromHitab, tanWithMedium } from "../dist/adapters/payment.js";
+test("TAN-Medium aus HITAB und HKTAN mit Bezug HKCCS", () => {
+  const segs = [[["HITAB", "4", "4", "3"], ["0"], ["M", "1", "", "", "", "", "", "", "", "", "", "", "Mein iPhone", ""]]];
+  assert.equal(mediumFromHitab(segs), "Mein iPhone");
+  assert.deepEqual(tanWithMedium(7, "HKCCS", 4, "Mein iPhone").serialize(), ["4", "HKCCS", "", "", "", "", "", "", "", "", "Mein iPhone"]);
+  assert.deepEqual(tanWithMedium(7, "HKCCS", 4).serialize(), ["4", "HKCCS"]);
+});
