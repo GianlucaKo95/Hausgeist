@@ -542,9 +542,12 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       const users = await listUsers();
       const iban = normalizeIban(b.iban);
       if (b.bank && !loginUsable(config, b.bank, holder, users)) throw new HttpError(403, "Dieser Bankzugang gehört jemand anderem.");
-      // Standardkonto gibt es nur unter den gemeinsamen Konten
-      const isDefault = !holder && b.is_default;
-      if (isDefault) await db().from("accounts").update({ is_default: false }).eq("is_default", true);
+      // Standardkonto: eins unter den gemeinsamen Konten und je Person eins unter ihren persönlichen
+      const isDefault = b.is_default === true;
+      if (isDefault) {
+        const clear = db().from("accounts").update({ is_default: false }).eq("is_default", true);
+        await (holder ? clear.eq("holder_id", holder) : clear.is("holder_id", null));
+      }
       // Bankzugang aus der IBAN bestimmen, wenn keiner gewählt ist (bevorzugt der eigene)
       const personalKey = holder ? `${keyForBlz(iban.slice(4, 12))}_${holder.replace(/-/g, "").slice(0, 8)}` : null;
       const row = { ...b, is_default: isDefault, bank: b.bank || loginFor(config, iban, holder, users) || personalKey || keyForBlz(iban.slice(4, 12)), iban, holder_id: holder };

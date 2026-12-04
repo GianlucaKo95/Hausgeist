@@ -67,7 +67,9 @@ export class FinanceAgent {
     const { data: payee } = await db().from("payees").select("id, ibans, default_account_id").ilike("name", input.issuer).maybeSingle();
     const pStatus = payeeStatus(iban, payee?.ibans ?? [], Boolean(payee));
     const dupKey = duplicateKey({ issuer: input.issuer, invoice_number: input.invoice_number ?? null, iban, amount_cents: input.amount_cents, invoice_date: input.invoice_date ?? null });
-    const { data: dups } = await db().from("invoices").select("id").eq("duplicate_key", dupKey).neq("status", "rejected").limit(1);
+    // Doppelrechnung nur, wenn dieselbe Rechnung schon zur Freigabe liegt oder bezahlt ist – abgelehnte und
+    // zurückgehaltene Versuche (z. B. falsches Konto, erneuter Anlauf) zählen nicht
+    const { data: dups } = await db().from("invoices").select("id").eq("duplicate_key", dupKey).not("status", "in", "(rejected,needs_review)").limit(1);
     if (dups && dups.length > 0) {
       const id = await this.needsReview(input, iban, "Mögliche Doppelrechnung", admins, dupKey, pStatus);
       return { status: "needs_review", message: "Sieht nach einer Doppelrechnung aus – zur Prüfung beim Admin.", invoiceId: id };
@@ -78,7 +80,7 @@ export class FinanceAgent {
     const all = ((accounts ?? []) as (AccountRule & { holder_id: string | null })[])
       .filter((a) => !a.holder_id || !input.requestedBy || a.holder_id === input.requestedBy.id);
     const wanted = input.accountLabel ? all.find((a) => a.label.toLowerCase().includes(input.accountLabel!.toLowerCase())) : null;
-    const account = wanted ?? suggestAccount(all, input.recipient_name ?? null, payee?.default_account_id ?? null);
+    const account = wanted ?? suggestAccount(all, input.recipient_name ?? null, payee?.default_account_id ?? null, input.requestedBy?.id ?? null);
     if (!account) warnings.push("Kein Zahlerkonto gefunden – bitte Konten anlegen");
     if (input.requestedBy) warnings.push(`Angefragt von ${input.requestedBy.name}`);
 

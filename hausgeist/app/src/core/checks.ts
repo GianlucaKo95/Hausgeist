@@ -208,6 +208,7 @@ export function suggestAccount(
   accounts: AccountRule[],
   recipientName: string | null,
   payeeDefaultAccountId: string | null,
+  requesterId?: string | null,
 ): AccountRule | null {
   if (payeeDefaultAccountId) {
     const a = accounts.find((x) => x.id === payeeDefaultAccountId);
@@ -218,5 +219,9 @@ export function suggestAccount(
     const hit = accounts.find((a) => a.match_names.some((n) => n && r.includes(n.toLowerCase())));
     if (hit) return hit;
   }
-  return accounts.find((a) => a.is_default) ?? null;
+  // Standardkonto: zuerst das persönliche der anfragenden Person, dann das gemeinsame
+  const defaults = accounts.filter((a) => a.is_default);
+  return (requesterId ? defaults.find((a) => (a as { holder_id?: string | null }).holder_id === requesterId) : undefined)
+    ?? defaults.find((a) => !(a as { holder_id?: string | null }).holder_id)
+    ?? defaults[0] ?? null;
 }

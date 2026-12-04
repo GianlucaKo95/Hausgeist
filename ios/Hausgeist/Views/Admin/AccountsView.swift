@@ -193,7 +193,7 @@ struct AccountForm: View {
                     TextField("IBAN", text: $iban).textInputAutocapitalization(.characters).autocorrectionDisabled()
                     if isAdmin {
                         Toggle("Nur für mich", isOn: $onlyMe)
-                        if !onlyMe { Toggle("Standardkonto", isOn: $isDefault) }
+                        Toggle(onlyMe || !isAdmin ? "Mein Standardkonto" : "Standardkonto (gemeinsam)", isOn: $isDefault)
                     }
                 } footer: {
                     if isAdmin {
@@ -234,7 +234,7 @@ struct AccountForm: View {
         let names = matchNames.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         do {
             try await APIClient(auth: auth).saveAccount(id: account?.id, BankAccountSave(
-                label: label, bank: bank, iban: iban, holder_id: (!isAdmin || onlyMe) ? meId : nil, match_names: names, is_default: isAdmin && !onlyMe && isDefault))
+                label: label, bank: bank, iban: iban, holder_id: (!isAdmin || onlyMe) ? meId : nil, match_names: names, is_default: isDefault))
             await onSaved()
             dismiss()
         } catch { self.error = error.localizedDescription }
