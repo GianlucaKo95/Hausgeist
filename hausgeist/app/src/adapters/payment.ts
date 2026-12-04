@@ -571,16 +571,8 @@ export class FinTSProvider implements PaymentProvider {
           // 1) Namensabgleich + Auftrag + TAN-Anforderung
           let segs: unknown[] = vop ? [new RawSegment("HKVPP", 3, vop.version, finTsEscape(vop.format)), ...order(4)] : order(3);
           this.hgDiag += ` | ${segs.map((x) => String(x).split("+").slice(0, 2).join("+").slice(0, 120)).join(" ")}`;
-          let res: Awaited<ReturnType<typeof this.rawSend>>;
-          try {
-            res = await this.rawSend(dialog, segs);
-          } catch (e) {
-            // 9000 „interne Probleme“ bei der Bank: einmal kurz warten und neu versuchen
-            if (!/\b9000\b/.test(e instanceof Error ? e.message : String(e))) throw e;
-            await dialog.end().catch(() => undefined);
-            await new Promise((r) => setTimeout(r, 5000));
-            return this.creditTransferOnce(account, request);
-          }
+          // (Kein automatischer Neuversuch bei 9000 – war bei der Sparkasse reproduzierbar, nicht vorübergehend.)
+          let res = await this.rawSend(dialog, segs);
           let v = vop ? vopResult(res.segmentStrings) : null;
           // Ergebnis noch offen: mit Polling-ID nachfragen
           for (let i = 0; vop && v && (v.result === "PDNG" || (!v.result && v.pollingId)) && i < 10; i++) {
