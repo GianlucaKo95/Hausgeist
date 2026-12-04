@@ -164,6 +164,14 @@ export function sepaText(t: string, max: number): string {
     .replace(/[^A-Za-z0-9/\-?:().,'+ ]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
+/**
+ * FinTS-Sonderzeichen maskieren. Die SEPA-Formatkennung „urn:iso:std:…:pain.001.001.03“ ging unmaskiert raus –
+ * jeder Doppelpunkt trennte für die Bank ein neues Feld: „unerwarteter Aufbau“ (9110).
+ */
+export function finTsEscape(t: string): string {
+  return t.replace(/\?(?=[?:+'@])/g, "\u0000").replace(/[?:+'@]/g, "?$&").replace(/\u0000\?/g, "?");
+}
+
 /** Name des aktiven TAN-Mediums aus einer HITAB-Antwort (rohe Segmente). */
 export function mediumFromHitab(segments: string[][][]): string | undefined {
   const hitab = segments.find((sg) => sg[0]?.[0] === "HITAB");
@@ -413,7 +421,7 @@ export class FinTSProvider implements PaymentProvider {
         const dd = dialog as unknown as DialogInternals & { painFormats: string[]; hkccsVersion?: number; tanMethods: unknown[] };
         const descriptor = pain.selectPain001Descriptor(dd.painFormats);
         const submission = pain.buildCreditTransferSubmission(request, account, descriptor) as Fints.CreditTransferSubmission & { xml: string; taskId?: string };
-        const segments: unknown[] = [new fints.HKCCS({ segNo: 3, version: dd.hkccsVersion || 1, account, painDescriptor: descriptor, painMessage: submission.xml } as never)];
+        const segments: unknown[] = [new fints.HKCCS({ segNo: 3, version: dd.hkccsVersion || 1, account, painDescriptor: finTsEscape(String(descriptor)), painMessage: submission.xml } as never)];
         if (dd.hktanVersion >= 6 && dd.tanMethods.length > 0) segments.push(tanWithMedium(dd.hktanVersion >= 7 ? 7 : dd.hktanVersion, "HKCCS", 4, medium, { iban: account.iban, bic: account.bic }));
         const m0 = dd.tanMethods[0] as { securityFunction?: string; name?: string } | undefined;
         this.hgDiag = `TAN-Medium ${medium ?? "–"} (${this.hgMediumNote || "?"}), Verfahren ${m0?.securityFunction ?? "?"}/${m0?.name ?? "?"}, HKTAN v${dd.hktanVersion}, HKCCS v${dd.hkccsVersion || 1}, Konto im HKTAN, BIC ${account.bic ? "ja" : "fehlt"}, ${String(descriptor).replace(/^.*(pain\.\d{3}\.\d{3}\.\d{2}).*$/, "$1")}`;

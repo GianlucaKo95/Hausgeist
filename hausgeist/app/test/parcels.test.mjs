@@ -51,3 +51,9 @@ test("Überweisungstexte im SEPA-Zeichensatz", () => {
   assert.equal(sepaText("Kunden-Ref. 700001913115 - Annika u. Gianluca Köhni", 140), "Kunden-Ref. 700001913115 - Annika u. Gianluca Koehni");
   assert.equal(sepaText("Wirtschaftsbetriebe Duisburg – AöR & Co", 70), "Wirtschaftsbetriebe Duisburg AoeR + Co");
 });
+
+import { finTsEscape } from "../dist/adapters/payment.js";
+test("SEPA-Kennung wird für FinTS maskiert (idempotent)", () => {
+  assert.equal(finTsEscape("urn:iso:std:iso:20022:tech:xsd:pain.001.001.03"), "urn?:iso?:std?:iso?:20022?:tech?:xsd?:pain.001.001.03");
+  assert.equal(finTsEscape("urn?:iso?:std"), "urn?:iso?:std");
+});
