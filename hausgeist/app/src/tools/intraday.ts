@@ -91,6 +91,21 @@ export function intradayTools(ctx: ToolContext) {
       return ok(a.on ? "Autopilot an – der Strategie-Agent entwickelt und testet selbstständig." : "Autopilot aus – Änderungen kommen nur noch als Vorschlag.");
     })),
 
+    tool("fund_status", "Louis als Fondsmanager: Depot, offene Positionen mit These, letzte Trades mit Rückblick, aktuelle Strategie und Lehren.", {}, safe(async () => {
+      if (!ctx.fund) throw new Error("Fondsmanager nicht aktiv");
+      const s = ctx.fund.state();
+      const [acc, pos] = await Promise.all([alpaca.account(), alpaca.positions()]);
+      return ok({ depot: { wert: acc.equity, bar: acc.cash }, positionen: pos.map((p) => ({ wert: p.symbol, stueck: p.qty, einstand: p.avg_entry_price, kurs: p.current_price, gv: p.unrealized_pl, these: s.journal.filter((j) => j.symbol === p.symbol && j.status === "open").at(-1)?.thesis })),
+        letzte_trades: s.journal.slice(-10), strategie: s.strategy, lehren: s.lessons.slice(-10), beobachtung: s.watchlist, protokoll: s.log.slice(-6) });
+    })),
+
+    tool("fund_run_now", "Fondsmanager jetzt arbeiten lassen: 'morgen' (analysieren und handeln), 'mittag' (Check), 'abend' (Rückblick, Lehren, Strategie).", {
+      kind: z.enum(["morgen", "mittag", "abend"]).default("morgen"),
+    }, safe(async (a) => {
+      if (!ctx.fund) throw new Error("Fondsmanager nicht aktiv");
+      return ok(await ctx.fund.run(a.kind, new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(new Date())));
+    })),
+
     tool("stock_ideas", "Aktienideen und Marktlage aus der täglichen Netz-Recherche (werktags vor US-Börsenstart). refresh=true recherchiert jetzt neu.", {
       refresh: z.boolean().default(false),
     }, safe(async (a) => {

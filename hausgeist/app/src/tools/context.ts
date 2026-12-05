@@ -1,3 +1,4 @@
+import type { FundManager } from "../core/fund-manager.js";
 import type { Parcels } from "../core/parcels.js";
 import type { ActionOrigin } from "../core/checks.js";
 import type { BankSync } from "../core/banking-sync.js";
@@ -38,6 +39,8 @@ export interface ToolContext {
   shopping: ShoppingList;
   /** Proaktive Hinweise: Rückmeldungen, Abbestellen, Nachhaken. */
   proactive?: ProactiveHub;
+  /** Louis als Fondsmanager (Paper-Depot). */
+  fund?: FundManager;
   /** Sendungsverfolgung (DHL). */
   parcels?: Parcels;
   /** Kontostände und Umsätze (nur lesend). */

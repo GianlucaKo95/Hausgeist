@@ -139,6 +139,8 @@ export const Options = z.object({
   github_token: z.string().default(""),
   /** DHL-Sendungsverfolgung (kostenloser Schlüssel von developer.dhl.com, API „Shipment Tracking – Unified“) */
   dhl_api_key: z.string().default(""),
+  /** Trading: "fund" = Louis als Fondsmanager (Analyse, These, Journal, Strategie lernt), "intraday" = alte Regel-Engine */
+  trading_mode: z.enum(["fund", "intraday"]).default("fund"),
   /** Jede neue Mail sofort prüfen (statt Mail-Überblick zu festen Zeiten) */
   mail_instant: z.boolean().default(true),
   serpapi_key: z.string().default(""),

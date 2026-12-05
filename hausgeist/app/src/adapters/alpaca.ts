@@ -39,6 +39,42 @@ export class AlpacaPaper {
       body: JSON.stringify({ symbol, notional: usd.toFixed(2), side: "buy", type: "market", time_in_force: "day", client_order_id: clientId }),
     });
   }
+  /** Order mit optionalem Stop-Loss/Gewinnziel (Bracket). Long und Short, ganze Stück. */
+  submitOrder(o: { symbol: string; side: "buy" | "sell"; qty?: number; notional?: number; type: "market" | "limit"; limit_price?: number; time_in_force?: "day" | "gtc"; stop_loss?: number; take_profit?: number; client_order_id?: string }) {
+    const body: Record<string, unknown> = { symbol: o.symbol, side: o.side, type: o.type, time_in_force: o.time_in_force ?? "day", client_order_id: o.client_order_id };
+    if (o.qty) body.qty = String(o.qty); else if (o.notional) body.notional = o.notional.toFixed(2);
+    if (o.type === "limit" && o.limit_price) body.limit_price = o.limit_price.toFixed(2);
+    if (o.stop_loss || o.take_profit) {
+      body.order_class = o.stop_loss && o.take_profit ? "bracket" : "oto";
+      if (o.stop_loss) body.stop_loss = { stop_price: o.stop_loss.toFixed(2) };
+      if (o.take_profit) body.take_profit = { limit_price: o.take_profit.toFixed(2) };
+      body.time_in_force = "gtc";
+    }
+    return this.call<{ id: string; status: string; symbol: string }>(PAPER, "/v2/orders", { method: "POST", body: JSON.stringify(body) });
+  }
+  orders(status: "open" | "closed" | "all" = "open", limit = 50) {
+    return this.call<{ id: string; symbol: string; side: string; qty: string | null; notional: string | null; type: string; status: string; filled_avg_price: string | null; submitted_at: string; legs?: unknown[] }[]>(PAPER, `/v2/orders?status=${status}&limit=${limit}&nested=true`);
+  }
+  cancelOrder(id: string) { return this.call<unknown>(PAPER, `/v2/orders/${encodeURIComponent(id)}`, { method: "DELETE" }); }
+  /** Kursbild mehrerer Werte (letzter Kurs, Tagesveränderung, Vortag). */
+  snapshots(symbols: string[]) {
+    return this.call<Record<string, { latestTrade?: { p: number }; dailyBar?: Bar; prevDailyBar?: Bar }>>(DATA, `/v2/stocks/snapshots?symbols=${encodeURIComponent(symbols.join(","))}&feed=iex`);
+  }
+  /** Nachrichten (Benzinga über Alpaca) zu Werten oder allgemein. */
+  news(symbols: string[] = [], limit = 20) {
+    const q = new URLSearchParams({ limit: String(limit), sort: "desc" });
+    if (symbols.length) q.set("symbols", symbols.join(","));
+    return this.call<{ news: { headline: string; summary: string; symbols: string[]; created_at: string; source: string; url: string }[] }>(DATA, `/v1beta1/news?${q}`);
+  }
+  /** Tageskerzen der letzten Monate (für Trend, Abstand zu Hochs). */
+  async dailyBars(symbols: string[], days = 120): Promise<Record<string, Bar[]>> {
+    return this.bars(symbols, new Date(Date.now() - days * 86_400_000).toISOString(), "1Day");
+  }
+  /** Depotwert-Verlauf */
+  history(period = "1M") {
+    return this.call<{ timestamp: number[]; equity: number[]; profit_loss_pct: number[] }>(PAPER, `/v2/account/portfolio/history?period=${period}&timeframe=1D`);
+  }
+
   closePosition(symbol: string) { return this.call<{ id: string }>(PAPER, `/v2/positions/${encodeURIComponent(symbol)}`, { method: "DELETE" }); }
   closeAll() { return this.call<unknown>(PAPER, "/v2/positions?cancel_orders=true", { method: "DELETE" }); }
 

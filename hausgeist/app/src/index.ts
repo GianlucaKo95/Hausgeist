@@ -1,3 +1,4 @@
+import { FundManager } from "./core/fund-manager.js";
 import { topicRouter } from "./core/topic-router.js";
 import { Parcels } from "./core/parcels.js";
 import { MailWorker } from "./core/mail-worker.js";
@@ -176,11 +177,14 @@ async function main() {
   positions.wake = (uid) => apns.requestLocation(uid);
   const alpaca = new AlpacaPaper(() => config.alpaca);
   const intraday = new IntradayEngine(alpaca);
+  // Fondsmanager statt Regel-Engine: die alte Intraday-Engine handelt dann nicht
+  if (config.trading_mode === "fund") intraday.enabled = false;
+  const fund = new FundManager(config, alpaca);
   const tv = new TvHub(config.dataDir);
   let settingsRef: SettingsStore | undefined;
   const saveSettings = async (patch: Record<string, unknown>) => { await settingsRef?.update(patch); };
   const banking = new BankSync(config, fints);
-  const base = { parcels, config, ha, calendar, paperless, actions, finance, intake, shopping, fritz, pc, positions, tv, alpaca, intraday, saveSettings, proactive, banking };
+  const base = { fund, parcels, config, ha, calendar, paperless, actions, finance, intake, shopping, fritz, pc, positions, tv, alpaca, intraday, saveSettings, proactive, banking };
   const master = new MasterAgent(config, base);
   masterRef = master;
   const routines = new Routines(config, ha, base, fints);

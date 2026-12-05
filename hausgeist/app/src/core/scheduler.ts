@@ -272,7 +272,27 @@ export class Routines {
     await this.notifyUsers(admins, sender("finance", "Musterdepot – Tagesfazit"), r.text.slice(0, 1500));
   }
 
+  /** Louis als Fondsmanager: werktags vor dem US-Start, mittags und nach Börsenschluss. */
+  private async fundDay(date: string, time: string): Promise<void> {
+    const fund = (this.base as { fund?: import("./fund-manager.js").FundManager }).fund;
+    if (!fund || !this.alpaca?.enabled) return;
+    const wd = new Date().toLocaleDateString("en-US", { timeZone: "Europe/Berlin", weekday: "short" });
+    if (["Sat", "Sun"].includes(wd)) return;
+    const slots: ["morgen" | "mittag" | "abend", string, string][] = [["morgen", "15:00", "15:40"], ["mittag", "18:30", "19:00"], ["abend", "22:20", "23:30"]];
+    for (const [kind, from, to] of slots) {
+      const key = `fund-${kind}`;
+      if (time < from || time >= to || this.lastDaily[key] === date) continue;
+      this.once(key, date);
+      const out = await fund.run(kind, date).catch((e) => { log.warn(`Fondsmanager ${kind}: ${e instanceof Error ? e.message : e}`); return null; });
+      if (out && !/^\s*(nichts getan|keine änderung)/i.test(out)) {
+        const admins = (await listUsers()).filter((u) => u.role === "admin");
+        await this.notifyUsers(admins, sender("finance", `Depot – ${kind === "morgen" ? "Entscheidungen heute" : kind === "mittag" ? "Zwischenstand" : "Tagesrückblick"}`), out.slice(0, 1500));
+      }
+    }
+  }
+
   private async intradayReview(date: string, time: string): Promise<void> {
+    if (this.config.trading_mode === "fund") return this.fundDay(date, time);
     const p = await profile();
     // Vor US-Börsenstart (werktags): Marktrecherche im Netz → Ideen und Werteliste für heute
     const wd = new Date().toLocaleDateString("en-US", { timeZone: "Europe/Berlin", weekday: "short" });

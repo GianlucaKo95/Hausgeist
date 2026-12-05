@@ -1,0 +1,184 @@
+import { tool } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Config } from "./config.js";
+import type { AlpacaPaper } from "../adapters/alpaca.js";
+import { runMiniAgent } from "./mini-agent.js";
+import { logger } from "./log.js";
+
+const log = logger("fonds");
+
+/**
+ * Louis als Fondsmanager auf dem Paper-Konto: analysiert selbst den Markt (Nachrichten, Zahlen, Trends),
+ * wählt Aktien mit einer These, handelt, führt ein Journal und entwickelt aus den Ergebnissen seine
+ * Anlagestrategie weiter. Keine starren Kerzen-Regeln. Nur Paper-Trading (Alpaca-Adapter lehnt Live ab).
+ */
+export interface JournalEntry {
+  id: string; opened: string; symbol: string; side: "long" | "short"; qty?: number; usd?: number; entry?: number;
+  thesis: string; horizon: string; stop?: number; target?: number;
+  status: "open" | "closed"; closed?: string; exit?: number; pnl?: number; review?: string;
+}
+export interface FundState {
+  strategy: string;        // Anlagephilosophie, entwickelt sich weiter
+  lessons: string[];       // konkrete Lehren aus Trades
+  journal: JournalEntry[];
+  watchlist: { symbol: string; why: string; added: string }[];
+  log: { at: string; kind: string; text: string }[];
+}
+
+const START_STRATEGY = `Ausgangslage (wird mit Erfahrung überarbeitet):
+- Qualität mit Rückenwind: Unternehmen mit klarem Katalysator (Zahlen, Produkt, Branchentrend, Analystenwechsel), solider Bilanz und relativer Stärke zum Markt.
+- Positionen über Tage bis Wochen halten, nicht Minuten. Jede Position braucht eine schriftliche These, ein Ziel und einen Punkt, an dem die These widerlegt ist (Stop).
+- Streuen: mehrere Branchen, keine Einzelposition über 15 % des Depots, Barreserve je nach Marktlage.
+- Verluste früh begrenzen, Gewinner laufen lassen; nachkaufen nur, wenn sich die These bestätigt.
+- Markt-Regime beachten: Zinsen, Inflation, Notenbank, Stimmung (VIX), Sektorrotation.`;
+
+export class FundManager {
+  private file: string;
+  constructor(private readonly config: Config, private readonly alpaca: AlpacaPaper) {
+    this.file = join(config.dataDir ?? "/data", "fund.json");
+  }
+
+  state(): FundState {
+    try {
+      const s = JSON.parse(readFileSync(this.file, "utf8")) as FundState;
+      return { strategy: s.strategy || START_STRATEGY, lessons: s.lessons ?? [], journal: s.journal ?? [], watchlist: s.watchlist ?? [], log: s.log ?? [] };
+    } catch { return { strategy: START_STRATEGY, lessons: [], journal: [], watchlist: [], log: [] }; }
+  }
+  private save(s: FundState) {
+    s.journal = s.journal.slice(-300); s.log = s.log.slice(-200); s.lessons = s.lessons.slice(-60);
+    writeFileSync(this.file, JSON.stringify(s));
+  }
+  private note(kind: string, text: string) { const s = this.state(); s.log.push({ at: new Date().toISOString(), kind, text: text.slice(0, 600) }); this.save(s); }
+
+  /** Werkzeuge des Fondsmanagers */
+  tools() {
+    const ok = (v: unknown) => ({ content: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v) }] });
+    const a = this.alpaca;
+    return [
+      tool("portfolio", "Depot: Gesamtwert, Bargeld, Positionen mit Einstand, Kurs und Gewinn/Verlust, offene Orders, Verlauf 1 Monat.", {}, async () => {
+        const [acc, pos, ord, hist] = await Promise.all([a.account(), a.positions(), a.orders("open"), a.history("1M").catch(() => null)]);
+        return ok({ equity: acc.equity, cash: acc.cash, buying_power: acc.buying_power, positions: pos, open_orders: ord.map((o) => ({ id: o.id, symbol: o.symbol, side: o.side, type: o.type, status: o.status })), equity_1m: hist?.equity?.slice(-22) });
+      }),
+      tool("quotes", "Aktuelle Kurse und Tagesveränderung für Werte; mit days zusätzlich Tageskerzen (Trend, Abstand zum Hoch).", {
+        symbols: z.array(z.string()).min(1).max(30), days: z.number().int().min(0).max(250).default(0),
+      }, async (x) => {
+        const snap = await a.snapshots(x.symbols);
+        const out: Record<string, unknown> = {};
+        for (const [s, v] of Object.entries(snap)) {
+          const last = v.latestTrade?.p ?? v.dailyBar?.c, prev = v.prevDailyBar?.c;
+          out[s] = { last, change_pct: last && prev ? +(((last - prev) / prev) * 100).toFixed(2) : null, volume: v.dailyBar?.v };
+        }
+        if (x.days) {
+          const bars = await a.dailyBars(x.symbols, Math.ceil(x.days * 1.5));
+          for (const [s, b] of Object.entries(bars)) {
+            const closes = b.map((k) => k.c), hi = Math.max(...closes), lo = Math.min(...closes), last = closes[closes.length - 1];
+            const sma = (n: number) => closes.length >= n ? +(closes.slice(-n).reduce((p, c) => p + c, 0) / n).toFixed(2) : null;
+            out[s] = { ...(out[s] as object), [`hoch_${x.days}t`]: hi, [`tief_${x.days}t`]: lo, abstand_hoch_pct: +(((last - hi) / hi) * 100).toFixed(1), sma50: sma(50), sma200: sma(200), perf_pct: +(((last - closes[0]) / closes[0]) * 100).toFixed(1) };
+          }
+        }
+        return ok(out);
+      }),
+      tool("market_news", "Aktuelle Börsennachrichten (allgemein oder zu bestimmten Werten).", { symbols: z.array(z.string()).max(20).default([]), limit: z.number().int().min(1).max(50).default(20) }, async (x) => {
+        const n = await a.news(x.symbols, x.limit);
+        return ok(n.news.map((m) => ({ zeit: m.created_at, werte: m.symbols, titel: m.headline, kurz: m.summary?.slice(0, 280), quelle: m.source })));
+      }),
+      tool("trade", "Position eröffnen oder aufstocken (Paper). Pflicht: These, Zeithorizont und Stop (Punkt, an dem die These widerlegt ist). Dollarbetrag (usd) oder Stückzahl (qty). Mit stop/target als Bracket-Order (dann nur ganze Stück).", {
+        symbol: z.string().min(1).max(8), side: z.enum(["long", "short"]).default("long"),
+        usd: z.number().positive().optional(), qty: z.number().int().positive().optional(),
+        limit: z.number().positive().optional(), stop: z.number().positive(), target: z.number().positive().optional(),
+        thesis: z.string().min(20), horizon: z.string().describe("z. B. „2–6 Wochen“"),
+      }, async (x) => {
+        const acc = await a.account();
+        const equity = Number(acc.equity);
+        const snap = (await a.snapshots([x.symbol]))[x.symbol];
+        const price = x.limit ?? snap?.latestTrade?.p ?? snap?.dailyBar?.c;
+        if (!price) throw new Error(`Kein Kurs für ${x.symbol}`);
+        let qty = x.qty ?? Math.floor((x.usd ?? 0) / price);
+        if (!qty) throw new Error("Betrag zu klein für ein ganzes Stück");
+        if (qty * price > equity * 0.15) qty = Math.floor((equity * 0.15) / price);
+        const order = await a.submitOrder({
+          symbol: x.symbol, side: x.side === "long" ? "buy" : "sell", qty, type: x.limit ? "limit" : "market", limit_price: x.limit,
+          stop_loss: x.stop, take_profit: x.target, client_order_id: `hgf-${Date.now()}`,
+        });
+        const s = this.state();
+        s.journal.push({ id: order.id, opened: new Date().toISOString(), symbol: x.symbol, side: x.side, qty, entry: price, thesis: x.thesis, horizon: x.horizon, stop: x.stop, target: x.target, status: "open" });
+        this.save(s);
+        this.note("trade", `${x.side === "long" ? "Kauf" : "Leerverkauf"} ${qty} ${x.symbol} @ ~${price.toFixed(2)} – ${x.thesis}`);
+        return ok({ order: order.status, qty, ca_preis: price, hinweis: qty * price >= equity * 0.149 ? "auf 15 % des Depots begrenzt" : undefined });
+      }),
+      tool("close", "Position (ganz) schließen, mit Begründung fürs Journal.", { symbol: z.string(), reason: z.string().min(10) }, async (x) => {
+        const pos = (await a.positions()).find((p) => p.symbol === x.symbol);
+        if (!pos) throw new Error(`Keine Position in ${x.symbol}`);
+        for (const o of (await a.orders("open")).filter((o) => o.symbol === x.symbol)) await a.cancelOrder(o.id).catch(() => undefined);
+        await a.closePosition(x.symbol);
+        const s = this.state();
+        const j = [...s.journal].reverse().find((e) => e.symbol === x.symbol && e.status === "open");
+        if (j) Object.assign(j, { status: "closed", closed: new Date().toISOString(), exit: Number(pos.current_price), pnl: Number(pos.unrealized_pl), review: x.reason });
+        this.save(s);
+        this.note("close", `${x.symbol} geschlossen (${Number(pos.unrealized_pl).toFixed(2)} $) – ${x.reason}`);
+        return ok({ geschlossen: x.symbol, pnl: pos.unrealized_pl });
+      }),
+      tool("cancel_order", "Offene Order stornieren.", { id: z.string() }, async (x) => { await a.cancelOrder(x.id); return ok("storniert"); }),
+      tool("journal", "Eigenes Handelsjournal: offene und geschlossene Positionen mit These, Ergebnis und Rückblick; dazu Strategie, Lehren und Beobachtungsliste.", {}, async () => {
+        const s = this.state();
+        return ok({ strategie: s.strategy, lehren: s.lessons.slice(-20), beobachtung: s.watchlist, offen: s.journal.filter((e) => e.status === "open"), geschlossen: s.journal.filter((e) => e.status === "closed").slice(-25) });
+      }),
+      tool("review_trade", "Rückblick zu einer geschlossenen (oder von Stop/Ziel ausgelösten) Position eintragen: Was lief wie gedacht, was nicht?", { symbol: z.string(), review: z.string().min(20), pnl: z.number().optional() }, async (x) => {
+        const s = this.state();
+        const j = [...s.journal].reverse().find((e) => e.symbol === x.symbol && (e.status === "closed" || !e.review));
+        if (!j) throw new Error("Kein Journaleintrag gefunden");
+        Object.assign(j, { review: x.review, ...(x.pnl !== undefined ? { pnl: x.pnl } : {}), ...(j.status === "open" ? { status: "closed", closed: new Date().toISOString() } : {}) });
+        this.save(s);
+        return ok("eingetragen");
+      }),
+      tool("add_lesson", "Konkrete Lehre aus Trades festhalten (kurz, überprüfbar).", { lesson: z.string().min(10).max(300) }, async (x) => {
+        const s = this.state(); s.lessons.push(`${new Date().toISOString().slice(0, 10)}: ${x.lesson}`); this.save(s); return ok("gemerkt");
+      }),
+      tool("update_strategy", "Anlagestrategie überarbeiten (vollständiger neuer Text). Nur, wenn Erfahrungen es begründen; Begründung angeben.", { strategy: z.string().min(80).max(4000), why: z.string().min(10) }, async (x) => {
+        const s = this.state(); s.strategy = x.strategy; this.save(s); this.note("strategie", x.why); return ok("Strategie aktualisiert");
+      }),
+      tool("watchlist", "Beobachtungsliste setzen (Werte, die interessant sind, aber noch kein Einstieg).", { items: z.array(z.object({ symbol: z.string(), why: z.string() })).max(30) }, async (x) => {
+        const s = this.state(); s.watchlist = x.items.map((i) => ({ ...i, added: new Date().toISOString().slice(0, 10) })); this.save(s); return ok("gesetzt");
+      }),
+    ];
+  }
+
+  /** Abgleich: Positionen, die per Stop/Ziel geschlossen wurden, im Journal markieren. */
+  async reconcile(): Promise<void> {
+    const pos = new Set((await this.alpaca.positions()).map((p) => p.symbol));
+    const s = this.state();
+    let changed = false;
+    for (const j of s.journal) if (j.status === "open" && !pos.has(j.symbol) && Date.now() - Date.parse(j.opened) > 10 * 60_000) {
+      j.status = "closed"; j.closed = new Date().toISOString(); j.review ??= "(durch Stop/Ziel oder extern geschlossen – Rückblick offen)"; changed = true;
+    }
+    if (changed) this.save(s);
+  }
+
+  private system(): string {
+    const s = this.state();
+    return `Du bist Louis, ein erfahrener Fondsmanager, und verwaltest selbstständig ein Paper-Depot (Spielgeld, Verluste sind ausdrücklich in Ordnung – es geht ums Lernen).
+Du arbeitest wie ein guter Portfoliomanager, nicht wie ein Chart-Bot: Du liest Nachrichten, Quartalszahlen, Wirtschaftsdaten und Branchentrends (market_news, WebSearch/WebFetch), bildest dir eine Meinung, wählst Aktien mit einer klaren These und handelst (trade/close). Kerzenmuster sind höchstens Nebensache.
+Regeln: jede Position mit schriftlicher These, Zeithorizont und Stop (wo die These widerlegt ist); keine Einzelposition über 15 % des Depots; streuen; Barreserve bewusst steuern. Du entscheidest selbst – niemand gibt dir frei, niemand fragt nach.
+Du lernst: Nach jedem abgeschlossenen Trade schreibst du einen ehrlichen Rückblick (review_trade), hältst konkrete Lehren fest (add_lesson) und überarbeitest deine Strategie (update_strategy), wenn sich Muster zeigen.
+Deine aktuelle Strategie:
+${s.strategy}
+Deine letzten Lehren:
+${s.lessons.slice(-12).join("\n") || "(noch keine)"}
+Antworte am Ende mit einer kurzen Zusammenfassung (höchstens 6 Zeilen) in Louis' Ton: was du getan hast und warum. Hast du nichts getan, sag in einem Satz, warum.`;
+  }
+
+  async run(kind: "morgen" | "mittag" | "abend", day: string): Promise<string> {
+    await this.reconcile().catch(() => undefined);
+    const prompts: Record<typeof kind, string> = {
+      morgen: `Heute ist ${day}, kurz vor US-Börsenstart. Verschaff dir ein Bild: Depot, Marktlage, Nachrichten der Nacht, Vorbörse, Termine heute (Zahlen, Wirtschaftsdaten, Notenbank). Prüfe jede offene Position gegen ihre These. Such neue Chancen (breit: Sektoren, Themen, Gewinner/Verlierer mit Grund). Dann handle: eröffnen, aufstocken, reduzieren oder schließen – wie du es als Fondsmanager für richtig hältst. Aktualisiere die Beobachtungsliste.`,
+      mittag: `Heute ist ${day}, US-Börse läuft. Kurzer Check: Gibt es Nachrichten oder Kursbewegungen, die eine These verändern? Handle nur, wenn es einen Grund gibt.`,
+      abend: `Heute ist ${day}, US-Börse geschlossen. Tagesrückblick: Depotentwicklung, was hat funktioniert, was nicht? Schreib Rückblicke für geschlossene Positionen ohne Rückblick, halte Lehren fest und überarbeite die Strategie, wenn Erfahrungen es begründen. Handle nicht mehr.`,
+    };
+    const out = await runMiniAgent(this.config, { system: this.system(), prompt: prompts[kind], tools: this.tools() as never, web: kind !== "mittag", maxTurns: kind === "mittag" ? 15 : 40, label: `fonds-${kind}`, light: false });
+    this.note(kind, out);
+    log.info(`Fondsmanager ${kind}: ${out.slice(0, 200)}`);
+    return out;
+  }
+}
