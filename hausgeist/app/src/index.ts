@@ -1,4 +1,4 @@
-import { FundManager } from "./core/fund-manager.js";
+import { FundManager, resetTradingMemoryOnce } from "./core/fund-manager.js";
 import { topicRouter } from "./core/topic-router.js";
 import { Parcels } from "./core/parcels.js";
 import { MailWorker } from "./core/mail-worker.js";
@@ -179,6 +179,7 @@ async function main() {
   const intraday = new IntradayEngine(alpaca);
   // Fondsmanager statt Regel-Engine: die alte Intraday-Engine handelt dann nicht
   if (config.trading_mode === "fund") intraday.enabled = false;
+  resetTradingMemoryOnce(config.dataDir);
   const fund = new FundManager(config, alpaca);
   const tv = new TvHub(config.dataDir);
   let settingsRef: SettingsStore | undefined;

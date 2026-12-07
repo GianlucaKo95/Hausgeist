@@ -209,7 +209,7 @@ export class Routines {
     }
     // Intraday-Engine: US-Handelszeit liegt in Deutschland zwischen ca. 14:30 und 22:00
     if (now.weekday >= 1 && now.weekday <= 5 && now.time >= "14:25" && now.time <= "22:05" && this.intraday) this.run("intraday", () => this.intraday!.tick());
-    if (now.weekday >= 1 && now.weekday <= 5 && this.alpaca?.enabled && Date.now() - this.lastIntradayReview >= 60_000) {
+    if ((now.weekday >= 1 && now.weekday <= 5 || (now.weekday === 0 && this.config.trading_mode === "fund")) && this.alpaca?.enabled && Date.now() - this.lastIntradayReview >= 60_000) {
       this.lastIntradayReview = Date.now();
       this.run("intraday-fazit", () => this.intradayReview(now.date, now.time));
     }
@@ -277,17 +277,24 @@ export class Routines {
     const fund = (this.base as { fund?: import("./fund-manager.js").FundManager }).fund;
     if (!fund || !this.alpaca?.enabled) return;
     const wd = new Date().toLocaleDateString("en-US", { timeZone: "Europe/Berlin", weekday: "short" });
+    // Sonntags: Wochenrückblick – das einzige Feedback, das der Nutzer bekommt
+    if (wd === "Sun" && time >= "18:00" && time < "21:00" && this.lastDaily["fund-woche"] !== date) {
+      this.once("fund-woche", date);
+      const out = await fund.run("woche", date).catch((e) => { log.warn(`Fondsmanager Woche: ${e instanceof Error ? e.message : e}`); return null; });
+      if (out) {
+        const admins = (await listUsers()).filter((u) => u.role === "admin");
+        await this.notifyUsers(admins, sender("finance", "Wochenbericht Depot"), out.slice(0, 2500));
+      }
+      return;
+    }
     if (["Sat", "Sun"].includes(wd)) return;
     const slots: ["morgen" | "mittag" | "abend", string, string][] = [["morgen", "15:00", "15:40"], ["mittag", "18:30", "19:00"], ["abend", "22:20", "23:30"]];
     for (const [kind, from, to] of slots) {
       const key = `fund-${kind}`;
       if (time < from || time >= to || this.lastDaily[key] === date) continue;
       this.once(key, date);
-      const out = await fund.run(kind, date).catch((e) => { log.warn(`Fondsmanager ${kind}: ${e instanceof Error ? e.message : e}`); return null; });
-      if (out && !/^\s*(nichts getan|keine änderung)/i.test(out)) {
-        const admins = (await listUsers()).filter((u) => u.role === "admin");
-        await this.notifyUsers(admins, sender("finance", `Depot – ${kind === "morgen" ? "Entscheidungen heute" : kind === "mittag" ? "Zwischenstand" : "Tagesrückblick"}`), out.slice(0, 1500));
-      }
+      // Unter der Woche arbeitet Louis still (Feedback nur sonntags im Wochenbericht)
+      await fund.run(kind, date).catch((e) => { log.warn(`Fondsmanager ${kind}: ${e instanceof Error ? e.message : e}`); return null; });
     }
   }
 

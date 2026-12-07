@@ -1,6 +1,6 @@
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "./config.js";
 import type { AlpacaPaper } from "../adapters/alpaca.js";
@@ -136,7 +136,7 @@ export class FundManager {
       tool("add_lesson", "Konkrete Lehre aus Trades festhalten (kurz, überprüfbar).", { lesson: z.string().min(10).max(300) }, async (x) => {
         const s = this.state(); s.lessons.push(`${new Date().toISOString().slice(0, 10)}: ${x.lesson}`); this.save(s); return ok("gemerkt");
       }),
-      tool("update_strategy", "Anlagestrategie überarbeiten (vollständiger neuer Text). Nur, wenn Erfahrungen es begründen; Begründung angeben.", { strategy: z.string().min(80).max(4000), why: z.string().min(10) }, async (x) => {
+      tool("update_strategy", "Anlagestrategie überarbeiten (vollständiger neuer Text) – nur im sonntäglichen Wochenrückblick, wenn die Woche es begründet; Begründung angeben.", { strategy: z.string().min(80).max(4000), why: z.string().min(10) }, async (x) => {
         const s = this.state(); s.strategy = x.strategy; this.save(s); this.note("strategie", x.why); return ok("Strategie aktualisiert");
       }),
       tool("watchlist", "Beobachtungsliste setzen (Werte, die interessant sind, aber noch kein Einstieg).", { items: z.array(z.object({ symbol: z.string(), why: z.string() })).max(30) }, async (x) => {
@@ -169,16 +169,42 @@ ${s.lessons.slice(-12).join("\n") || "(noch keine)"}
 Antworte am Ende mit einer kurzen Zusammenfassung (höchstens 6 Zeilen) in Louis' Ton: was du getan hast und warum. Hast du nichts getan, sag in einem Satz, warum.`;
   }
 
-  async run(kind: "morgen" | "mittag" | "abend", day: string): Promise<string> {
+  async run(kind: "morgen" | "mittag" | "abend" | "woche", day: string): Promise<string> {
     await this.reconcile().catch(() => undefined);
     const prompts: Record<typeof kind, string> = {
       morgen: `Heute ist ${day}, kurz vor US-Börsenstart. Verschaff dir ein Bild: Depot, Marktlage, Nachrichten der Nacht, Vorbörse, Termine heute (Zahlen, Wirtschaftsdaten, Notenbank). Prüfe jede offene Position gegen ihre These. Such neue Chancen (breit: Sektoren, Themen, Gewinner/Verlierer mit Grund). Dann handle: eröffnen, aufstocken, reduzieren oder schließen – wie du es als Fondsmanager für richtig hältst. Aktualisiere die Beobachtungsliste.`,
       mittag: `Heute ist ${day}, US-Börse läuft. Kurzer Check: Gibt es Nachrichten oder Kursbewegungen, die eine These verändern? Handle nur, wenn es einen Grund gibt.`,
-      abend: `Heute ist ${day}, US-Börse geschlossen. Tagesrückblick: Depotentwicklung, was hat funktioniert, was nicht? Schreib Rückblicke für geschlossene Positionen ohne Rückblick, halte Lehren fest und überarbeite die Strategie, wenn Erfahrungen es begründen. Handle nicht mehr.`,
+      abend: `Heute ist ${day}, US-Börse geschlossen. Kurzer Tagesabschluss: Schreib Rückblicke für geschlossene Positionen ohne Rückblick und halte Lehren fest. Die Strategie änderst du nicht unter der Woche – das machst du sonntags im Wochenrückblick, damit jede Strategie eine volle Woche Zeit hat. Handle nicht mehr.`,
+      woche: `Heute ist ${day}, Sonntag: Wochenrückblick für ${"Gianluca"}. Werte die Woche aus: Depotentwicklung in $ und % (auch gegenüber dem S&P 500, z. B. SPY), alle Trades der Woche mit These und Ergebnis, was funktioniert hat und was nicht. Leite daraus Lehren ab (add_lesson) und überarbeite deine Strategie für die neue Woche (update_strategy), wenn die Woche es begründet. Handle nicht.
+Antworte am Ende mit dem Wochenbericht (höchstens 15 Zeilen) in Louis' Ton: Ergebnis der Woche, beste und schlechteste Entscheidung, was du gelernt hast, was du nächste Woche anders machst und wie das Depot aufgestellt ist.`,
     };
-    const out = await runMiniAgent(this.config, { system: this.system(), prompt: prompts[kind], tools: this.tools() as never, web: kind !== "mittag", maxTurns: kind === "mittag" ? 15 : 40, label: `fonds-${kind}`, light: false });
+    const out = await runMiniAgent(this.config, { system: this.system(), prompt: prompts[kind], tools: this.tools() as never, web: kind !== "mittag", maxTurns: kind === "mittag" ? 15 : kind === "woche" ? 50 : 40, label: `fonds-${kind}`, light: false });
     this.note(kind, out);
     log.info(`Fondsmanager ${kind}: ${out.slice(0, 200)}`);
     return out;
   }
+}
+
+const TRADING = /trad|aktie|alpaca|intraday|depot|börse|boerse|strategie-agent|strategie version|backtest|breakout|ausbruch|kerze|vwap|musterdepot|etf|louis.*(markt|kurs)/i;
+
+/**
+ * Einmalig auf Wunsch (07.12.2026): alles bisher Gelernte zum Trading vergessen – Journal, Strategie,
+ * Lehren, Marktrecherche, geplante Trading-Weckzeiten und Trading-Anpassungen. Danach Neustart als Fondsmanager.
+ */
+export function resetTradingMemoryOnce(dataDir: string): void {
+  const marker = join(dataDir, ".trading-reset-2026-12-07");
+  if (existsSync(marker)) return;
+  for (const f of ["fund.json", "stock-ideas.json"]) rmSync(join(dataDir, f), { force: true });
+  for (const f of ["wakeups.json", "event-wakeups.json"]) {
+    try {
+      const items = JSON.parse(readFileSync(join(dataDir, f), "utf8")) as { instruction?: string }[];
+      writeFileSync(join(dataDir, f), JSON.stringify(items.filter((w) => !TRADING.test(w.instruction ?? "")), null, 1), { mode: 0o600 });
+    } catch { /* gibt es nicht */ }
+  }
+  try {
+    const items = JSON.parse(readFileSync(join(dataDir, "agent-adjustments.json"), "utf8")) as { text?: string }[];
+    writeFileSync(join(dataDir, "agent-adjustments.json"), JSON.stringify(items.filter((a) => !TRADING.test(a.text ?? "")), null, 1), { mode: 0o600 });
+  } catch { /* gibt es nicht */ }
+  writeFileSync(marker, new Date().toISOString());
+  log.info("Trading-Wissen zurückgesetzt – Louis startet als Fondsmanager neu");
 }
