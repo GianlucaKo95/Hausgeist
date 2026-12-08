@@ -8,7 +8,7 @@ import { join } from "node:path";
 let file = "/data/hidden-accounts.json";
 let cache: Set<string> | null = null;
 
-export function initHiddenAccounts(dataDir: string): void { file = join(dataDir, "hidden-accounts.json"); cache = null; }
+export function initHiddenAccounts(dataDir: string): void { file = join(dataDir, "hidden-accounts.json"); cache = null; removedCache = null; }
 
 export function hiddenAccounts(): Set<string> {
   if (!cache) { try { cache = new Set(JSON.parse(readFileSync(file, "utf8"))); } catch { cache = new Set(); } }
@@ -28,3 +28,38 @@ export function visibleAccounts<T extends { id?: string }>(rows: T[]): T[] {
   const h = hiddenAccounts();
   return rows.filter((r) => !r.id || !h.has(r.id));
 }
+
+/**
+ * Entfernte Konten: tauchen nirgends mehr auf und werden beim Bankabgleich nicht wieder übernommen.
+ * Hängen noch alte Zahlungen an einem Konto, bleibt die Zeile in der Datenbank – unsichtbar und ignoriert.
+ */
+interface Removed { ids: string[]; ibans: string[] }
+let removedCache: Removed | null = null;
+const removedFile = () => file.replace(/hidden-accounts\.json$/, "removed-accounts.json");
+
+function removed(): Removed {
+  if (!removedCache) {
+    try { removedCache = JSON.parse(readFileSync(removedFile(), "utf8")); } catch { removedCache = { ids: [], ibans: [] }; }
+    removedCache!.ids ??= []; removedCache!.ibans ??= [];
+  }
+  return removedCache!;
+}
+const saveRemoved = () => { try { writeFileSync(removedFile(), JSON.stringify(removed())); } catch { /* egal */ } };
+
+export function markRemoved(id: string, iban: string, keepRow: boolean): void {
+  const r = removed();
+  if (keepRow && !r.ids.includes(id)) r.ids.push(id);
+  if (iban && !r.ibans.includes(iban)) r.ibans.push(iban);
+  if (keepRow) setHiddenAccount(id, true);
+  saveRemoved();
+}
+
+/** Wird ein Konto bewusst wieder angelegt, darf es auch wieder übernommen werden. */
+export function unmarkRemoved(iban: string): void {
+  const r = removed();
+  r.ibans = r.ibans.filter((x) => x !== iban);
+  saveRemoved();
+}
+
+export function isRemovedAccount(id: string): boolean { return removed().ids.includes(id); }
+export function isRemovedIban(iban: string): boolean { return removed().ibans.includes(iban); }

@@ -25,7 +25,7 @@ const log = logger("admin");
 import { db, audit, listUsers, invalidateUsers } from "./db.js";
 import { AppleCalendar } from "../adapters/calendar.js";
 import type { HomeAssistant } from "../adapters/homeassistant.js";
-import { isHiddenAccount, setHiddenAccount } from "./hidden-accounts.js";
+import { isHiddenAccount, isRemovedAccount, isRemovedIban, markRemoved, setHiddenAccount, unmarkRemoved } from "./hidden-accounts.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 type ReadBody = (req: IncomingMessage) => Promise<Record<string, unknown>>;
@@ -87,7 +87,7 @@ async function importAccounts(config: Config, key: string, found: { iban: string
   const have = new Set((data ?? []).map((a) => normalizeIban(a.iban)));
   const rows = found
     .map((a) => ({ ...a, iban: normalizeIban(a.iban ?? "") }))
-    .filter((a) => a.iban && isValidIban(a.iban) && !have.has(a.iban))
+    .filter((a) => a.iban && isValidIban(a.iban) && !have.has(a.iban) && !isRemovedIban(a.iban))
     .map((a) => ({
       label: (a.name?.trim() || `${bankInfo(config, key).name} ${a.iban.slice(-4)}`).slice(0, 60),
       bank: key, iban: a.iban, holder_id: login.owner_id ?? null, match_names: [], is_default: false,
@@ -527,7 +527,7 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       requireAdult(user);
       const { data, error } = await db().from("accounts").select("*").order("label");
       if (error) throw error;
-      const rows = (data ?? []).filter((a) => !a.holder_id || a.holder_id === user.id).map((a) => ({ ...a, hidden: isHiddenAccount(a.id) }));
+      const rows = (data ?? []).filter((a) => (!a.holder_id || a.holder_id === user.id) && !isRemovedAccount(a.id)).map((a) => ({ ...a, hidden: isHiddenAccount(a.id) }));
       json(res, 200, user.role === "admin" ? rows : rows.filter((a) => a.holder_id === user.id));
       return true;
     }
@@ -562,6 +562,7 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       const { data: saved, error } = await q;
       if (error) throw new HttpError(400, error.message);
       const savedId = accRoute[1] ?? (saved as { id: string }[] | null)?.[0]?.id;
+      if (!accRoute[1]) unmarkRemoved(iban);
       if (savedId && hidden !== undefined) setHiddenAccount(savedId, hidden);
       await audit({ agent: "admin", action: "account_saved", level: 1, result: b.label, user_id: user.id });
       json(res, 200, { ok: true });
@@ -569,10 +570,14 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
     }
     if (accRoute?.[1] && method === "DELETE") {
       requireAdult(user);
-      const { data: cur } = await db().from("accounts").select("holder_id").eq("id", accRoute[1]).maybeSingle();
+      const { data: cur } = await db().from("accounts").select("holder_id, iban, label").eq("id", accRoute[1]).maybeSingle();
       if (!cur || !canManageAccount(user, cur.holder_id)) throw new HttpError(404, "Konto nicht gefunden");
+      // Zahlungsempfänger, die dieses Konto als Standard hatten, lösen
+      await db().from("payees").update({ default_account_id: null }).eq("default_account_id", accRoute[1]);
       const { error } = await db().from("accounts").delete().eq("id", accRoute[1]);
-      if (error) throw new HttpError(409, "Konto wird noch verwendet und kann nicht gelöscht werden.");
+      // Hängen noch alte Zahlungen daran, bleibt die Zeile – aber unsichtbar und vom Hausgeist ignoriert
+      markRemoved(accRoute[1], normalizeIban(cur.iban ?? ""), Boolean(error));
+      await audit({ agent: "admin", action: "account_removed", level: 1, result: cur.label, user_id: user.id });
       json(res, 200, { ok: true });
       return true;
     }

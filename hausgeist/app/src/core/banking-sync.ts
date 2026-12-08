@@ -1,9 +1,11 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { isoDay } from "./time.js";
 import type { Config } from "./config.js";
-import { db, listUsers } from "./db.js";
+import { audit, db, listUsers } from "./db.js";
 import type { AppUser } from "./checks.js";
 import { formatEuro } from "./checks.js";
-import { NeedsApprovalError, type FinTSProvider, type TransferHooks, type BankTx } from "../adapters/payment.js";
+import { NeedsApprovalError, fintsTrail, type FinTSProvider, type TransferHooks, type BankTx } from "../adapters/payment.js";
 import { BankingData, anomalies, findRecurring, priceIncrease, findPayment, businessDaysBetween, type Recurring, type AccountSnapshot } from "./banking-data.js";
 import { bankInfo } from "./banks.js";
 import { logger } from "./log.js";
@@ -26,7 +28,14 @@ export const visibleAccount = (u: Pick<AppUser, "id" | "role">, holder: string |
  */
 export class BankSync {
   readonly data: BankingData;
-  private lastApprovalHint: Record<string, number> = {};
+  /** Wann zuletzt um eine Freigabe gebeten wurde – überlebt Neustarts (sonst bei jedem Update erneut). */
+  private get hintFile() { return join(this.config.dataDir, "bank-approval-hints.json"); }
+  private get lastApprovalHint(): Record<string, number> {
+    try { return JSON.parse(readFileSync(this.hintFile, "utf8")); } catch { return {}; }
+  }
+  private noteApprovalHint(bank: string) {
+    try { writeFileSync(this.hintFile, JSON.stringify({ ...this.lastApprovalHint, [bank]: Date.now() })); } catch { /* egal */ }
+  }
 
   constructor(private readonly config: Config, private readonly fints: FinTSProvider) {
     this.data = new BankingData(config.dataDir ?? "/data");
@@ -46,6 +55,7 @@ export class BankSync {
   async syncOne(acc: AccountRow, opts: { wait?: boolean; hooks?: TransferHooks } = {}): Promise<{ fresh: BankTx[]; snapshot: AccountSnapshot }> {
     if (!this.config.bank_logins[acc.bank]) throw new Error(`Für ${acc.label} ist kein Bankzugang hinterlegt.`);
     try {
+      fintsTrail();
       const d = await this.fints.accountData(acc.bank, acc.iban, this.data.fetchFrom(acc.id), opts);
       const fresh = this.data.update(acc, d);
       log.info(`${acc.label}: ${d.transactions.length} Buchungen gelesen, ${fresh.length} neu`);
@@ -53,6 +63,10 @@ export class BankSync {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       this.data.markProblem(acc, e instanceof NeedsApprovalError ? "freigabe" : "fehler", msg);
+      // Echte Fehler und Abrufe, bei denen auf die Freigabe gewartet wurde, für die Diagnose festhalten
+      if (!(e instanceof NeedsApprovalError) || opts.wait) {
+        await audit({ agent: "bank", action: "sync_error", level: 0, result: `${acc.label}: ${msg}`.slice(0, 500), detail: { bank: acc.bank, wait: Boolean(opts.wait), trail: fintsTrail() } }).catch(() => undefined);
+      }
       throw e;
     }
   }
@@ -76,7 +90,7 @@ export class BankSync {
         const recipients = this.recipients(acc, users, true);
         if (e instanceof NeedsApprovalError) blocked.add(acc.bank);
         if (e instanceof NeedsApprovalError && Date.now() - (this.lastApprovalHint[acc.bank] ?? 0) > 5 * 86_400_000) {
-          this.lastApprovalHint[acc.bank] = Date.now();
+          this.noteApprovalHint(acc.bank);
           hints.push({
             user_ids: recipients, kind: "bank-freigabe", key: `freigabe|${acc.bank}|${isoDay(new Date())}`,
             text: `${bankInfo(this.config, acc.bank).name} möchte für die Umsätze eine Freigabe in der Banking-App (das verlangt die Bank etwa alle 90 Tage). Sag „Umsätze abrufen“ oder tippe in der App bei ${acc.label} auf „Aktualisieren“ – dann bestätigst du es einmal.`,

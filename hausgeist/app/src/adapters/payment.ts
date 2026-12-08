@@ -6,7 +6,16 @@ import type { BankKey, Config } from "../core/config.js";
 import { bankInfo } from "../core/banks.js";
 import { logger } from "../core/log.js";
 
-const log = logger("payment");
+const baseLog = logger("payment");
+/** Letzte FinTS-Schritte (ohne Geheimnisse) – für die Diagnose fehlgeschlagener Abrufe. */
+const trail: string[] = [];
+const keep = (lvl: string, m: unknown) => { trail.push(`${new Date().toISOString().slice(11, 19)} ${lvl} ${String(m).slice(0, 300)}`); if (trail.length > 25) trail.shift(); };
+const log = {
+  info: (m: string) => { keep("i", m); baseLog.info(m); },
+  warn: (m: string) => { keep("w", m); baseLog.warn(m); },
+  error: (m: string) => { keep("e", m); baseLog.error(m); },
+};
+export function fintsTrail(): string[] { return trail.splice(0); }
 const require = createRequire(import.meta.url);
 const fints = require("fints-lib") as typeof Fints;
 const pain = require(require.resolve("fints-lib/dist/pain.js")) as {
