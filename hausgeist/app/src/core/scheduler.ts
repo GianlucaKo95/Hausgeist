@@ -203,10 +203,7 @@ export class Routines {
       }
     }
     if (now.time >= "06:30" && this.once("preise", now.date)) this.run("preise", () => this.priceWatches());
-    if (now.weekday >= 1 && now.weekday <= 5 && Date.now() - this.lastTradingCheck >= 60_000) {
-      this.lastTradingCheck = Date.now();
-      this.run("musterdepot", () => this.paperTrading(now.date, now.time));
-    }
+    // Musterdepot abgeschafft (08.12.2026): einziges Depot ist das Alpaca-Paper-Konto des Fondsmanagers
     // Intraday-Engine: US-Handelszeit liegt in Deutschland zwischen ca. 14:30 und 22:00
     if (now.weekday >= 1 && now.weekday <= 5 && now.time >= "14:25" && now.time <= "22:05" && this.intraday) this.run("intraday", () => this.intraday!.tick());
     if ((now.weekday >= 1 && now.weekday <= 5 || (now.weekday === 0 && this.config.trading_mode === "fund")) && this.alpaca?.enabled && Date.now() - this.lastIntradayReview >= 60_000) {
