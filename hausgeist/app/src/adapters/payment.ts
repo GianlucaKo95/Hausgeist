@@ -376,26 +376,13 @@ export function fixDecoupledTiming(methods: TanMethodLike[]): void {
 /** Banken, die im HKTAN die Bezeichnung des TAN-Mediums verlangen (sonst 9010 „Nachricht ungültig“). */
 const NEEDS_MEDIUM = new Set<string>();
 
-/** Je BLZ: Synchronisierung braucht HKTAN in dieser Version (0 = ohne). */
-const SYNC_VARIANT = new Map<string, number>();
-
-/**
- * Anonymer Dialog: Bankparameter (TAN-Verfahren, HKTAN-Version) ohne Anmeldung abfragen.
- * Nötig für Banken, die schon die Synchronisierung mit einem echten TAN-Verfahren signiert haben wollen.
- */
-async function anonymousBpd(url: string, blz: string, productId: string): Promise<{ methods: TanMethodLike[]; hktan: number }> {
-  const body = `HKIDN:2:2+280:${blz}+9999999999+0+0'HKVVB:3:3+0+0+0+${productId}+0.1'HNHBS:4:1+1'`;
-  const head = (len: number) => `HNHBK:1:3+${String(len).padStart(12, "0")}+300+0+1'`;
-  const msg = head(head(0).length + body.length) + body;
-  const res = await fetch(url, { method: "POST", body: Buffer.from(msg, "latin1").toString("base64"), signal: AbortSignal.timeout(30_000) });
-  const text = Buffer.from(await res.text(), "base64").toString("latin1");
-  const r = new fints.Response(text);
-  const hitans = r.findSegments(fints.HITANS) as unknown as { version: number; tanMethods: TanMethodLike[] }[];
-  const hktan = Math.min(7, r.segmentMaxVersion(fints.HITANS));
-  const best = hitans.filter((h) => h.version === hktan).flatMap((h) => h.tanMethods);
-  const methods = (best.length ? best : hitans.flatMap((h) => h.tanMethods)).filter((m) => m.securityFunction !== "999");
-  return { methods: preferDecoupled([...methods]), hktan };
-}
+/** Ergebnis der letzten erfolgreichen Synchronisierung je Bank und Zugang (Kundensystem-ID + Bankparameter). */
+const SYNC_CACHE = new Map<string, Record<string, unknown>>();
+/** Banken, die wiederholte Synchronisierungen ablehnen – dort die gemerkte verwenden. */
+const REUSE_SYNC = new Set<string>();
+const SYNC_FIELDS = ["systemId", "supportsBalance", "hisalsVersion", "supportsTransactions", "hikazsVersion", "supportsStandingOrders",
+  "hicdbVersion", "hkdseVersion", "supportsDirectDebit", "hkccsVersion", "supportsCreditTransfer", "hiwpdsVersion", "hktanVersion",
+  "tanMethods", "painFormats", "hikazsMinSignatures", "hisalsMinSignatures", "hgVop"];
 
 /** App-Freigabe vor allen anderen Verfahren, damit niemand eine TAN abtippen muss. */
 /**
@@ -493,7 +480,7 @@ export class FinTSProvider implements PaymentProvider {
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
             // 9010 „Nachricht ungültig“: Bank (apoBank) will auch zur Kontenliste ein HKTAN
-            if (!/9370|9075|9076|3076|9010/.test(msg)) throw tagStep(e, "Kontenliste");
+            if (!/9370|9075|9076|3076|9010/.test(msg) || /99[34]\d|9340/.test(msg)) throw tagStep(e, "Kontenliste");
             log.info(`Kontenliste: Bank verlangt HKTAN (${msg.match(/\[\d{4}\]/g)?.join(" ") ?? "?"}) – neuer Versuch mit HKTAN`);
             this.spaNeedsTan = true; // nochmal, diesmal mit HKTAN zur Kontenliste
           }
@@ -778,52 +765,48 @@ export class FinTSProvider implements PaymentProvider {
         dd.send = origSend as typeof dd.send;
         dd.sync = async () => {
           let r: unknown;
-          // Manche Banken (apoBank) verlangen schon in der Synchronisierung ein HKTAN (Prozess 4 zu HKIDN) –
-          // ohne lehnen sie mit 9010 „Nachrichtenaufbau fehlerhaft“ ab. Was klappt, wird je Bank gemerkt.
-          const variants = SYNC_VARIANT.has(blz) ? [SYNC_VARIANT.get(blz)!] : [0, 1];
-          let lastErr: unknown;
-          for (const v of variants) {
-            let hktan = 0;
-            if (v) {
-              // Verfahren und HKTAN-Version aus den anonymen Bankparametern; damit signieren statt mit 999
-              try {
-                const bpd = await anonymousBpd(url, blz, dd.productId);
-                hktan = bpd.hktan;
-                if (bpd.methods.length) (d as unknown as { tanMethods: TanMethodLike[] }).tanMethods = bpd.methods;
-                log.info(`Synchronisierung ${blz}: Bankparameter anonym – HKTAN v${hktan}, Verfahren ${bpd.methods.map((m) => `${m.securityFunction}/${m.name ?? "?"}`).join(", ") || "keine"}`);
-              } catch (e) {
-                log.warn(`Synchronisierung ${blz}: anonyme Bankparameter nicht abrufbar – ${e instanceof Error ? e.message.slice(0, 160) : e}`);
-                hktan = 7;
+          // FinTS sieht die Synchronisierung (HKSYN, neue Kundensystem-ID) nur EINMAL je Installation vor;
+          // danach gilt die ID weiter und jeder Dialog beginnt direkt mit der Anmeldung. Die Bibliothek
+          // synchronisiert vor jedem Dialog neu. Die Sparkasse duldet das, die apoBank lehnt kurz
+          // aufeinanderfolgende Synchronisierungen mit 9010 ab. Daher: Ergebnis der letzten erfolgreichen
+          // Synchronisierung merken und bei solchen Banken wiederverwenden statt neu zu synchronisieren.
+          const cached = SYNC_CACHE.get(systemKey);
+          if (cached && REUSE_SYNC.has(blz)) {
+            Object.assign(d, structuredClone(cached));
+            log.info(`Synchronisierung ${blz}: übersprungen, gemerkte Kundensystem-ID und Bankparameter`);
+          } else {
+            let lastErr: unknown;
+            let synced = false;
+            for (let attempt = 0; attempt < 2; attempt++) {
+              try { r = await origSync(); lastErr = undefined; synced = true; break; }
+              catch (e) {
+                lastErr = e;
+                const msg = e instanceof Error ? e.message : String(e);
+                // 9010 zusammen mit PIN-Fehlern ist eine falsche Anmeldung, keine abgelehnte Wiederholung
+                if (!/\[9010\]/.test(msg) || /99[34]\d|9340/.test(msg)) break;
+                REUSE_SYNC.add(blz);
+                const again = SYNC_CACHE.get(systemKey);
+                if (again) {
+                  Object.assign(d, structuredClone(again));
+                  lastErr = undefined;
+                  log.info(`Synchronisierung ${blz}: 9010 – nehme gemerkte Kundensystem-ID und Bankparameter`);
+                  break;
+                }
+                if (attempt === 0) {
+                  log.warn(`Synchronisierung ${blz}: 9010, noch nichts gemerkt – neuer Versuch in 8 s`);
+                  await new Promise((res) => setTimeout(res, 8000));
+                  (d as unknown as { dialogId: string; msgNo: number }).dialogId = "0";
+                  (d as unknown as { msgNo: number }).msgNo = 1;
+                }
               }
             }
-            dd.send = hktan ? async (raw: unknown) => {
-              const req = raw as { segments: { type?: string }[]; tanMethods?: unknown };
-              if (req.segments.some((sg) => sg.type === "HKSYN") && !req.segments.some((sg) => sg.type === "HKTAN")) {
-                req.segments.push(new fints.HKTAN({ segNo: req.segments.length + 3, version: hktan, process: "4", segmentReference: "HKIDN" }) as unknown as { type?: string });
-                req.tanMethods = d.tanMethods;
-              }
-              return origSend(req);
-            } : origSend;
-            try {
-              r = await origSync();
-              lastErr = undefined;
-              if (v || SYNC_VARIANT.has(blz)) SYNC_VARIANT.set(blz, v);
-              if (v) log.info(`Synchronisierung ${blz}: klappt mit Verfahren-Signatur und HKTAN v${hktan}`);
-              break;
-            } catch (e) {
-              lastErr = e;
-              // Bank will schon hier die App-Freigabe: Variante passt – Freigabe übernimmt withApproval
-              if (e instanceof fints.TanRequiredError) { SYNC_VARIANT.set(blz, v); log.info(`Synchronisierung ${blz}: Bank verlangt Freigabe`); throw e; }
-              const msg = e instanceof Error ? e.message : String(e);
-              log.warn(`Synchronisierung ${blz}${v ? ` mit Verfahren und HKTAN v${hktan}` : ""}: ${msg.slice(0, 220)}`);
-              if (!/9010|9050|9370|9800/.test(msg) || SYNC_VARIANT.has(blz)) break;
-              (d as unknown as { dialogId: string }).dialogId = "0";
-              (d as unknown as { msgNo: number }).msgNo = 1;
-            } finally {
-              dd.send = origSend;
+            if (lastErr) throw tagStep(lastErr, "Synchronisierung");
+            if (synced) {
+              const snap: Record<string, unknown> = {};
+              for (const k of SYNC_FIELDS) snap[k] = (d as unknown as Record<string, unknown>)[k];
+              try { SYNC_CACHE.set(systemKey, structuredClone(snap)); } catch { /* nicht klonbar – dann eben nicht */ }
             }
           }
-          if (lastErr) { SYNC_VARIANT.delete(blz); throw tagStep(lastErr, "Synchronisierung"); }
           // „999“ (Einschritt ohne TAN) neben echten Verfahren: Die Bibliothek signiert dann ALLES mit 999 –
           // Banken wie die apoBank lehnen das ab (9370 „Anzahl Signaturen unzureichend“). Also weglassen.
           const real = (d.tanMethods as TanMethodLike[]).filter((m) => m.securityFunction !== "999");
