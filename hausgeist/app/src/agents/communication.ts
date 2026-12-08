@@ -1,3 +1,4 @@
+import { mailText } from "../adapters/mail.js";
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -166,7 +167,7 @@ export class CommunicationAgent {
             from: parsed.from?.text ?? "",
             subject: parsed.subject ?? "",
             date: parsed.date ?? null,
-            text: (parsed.text ?? "").slice(0, 4000),
+            text: mailText(parsed).slice(0, 4000),
             pdfs,
             invites,
           });

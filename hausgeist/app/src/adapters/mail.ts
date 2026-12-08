@@ -95,7 +95,7 @@ export async function readMail(mb: MailboxConfig, uid: number) {
       to: Array.isArray(p.to) ? p.to.map((t) => t.text).join(", ") : p.to?.text ?? "",
       subject: p.subject ?? "",
       date: p.date?.toISOString() ?? null,
-      text: (p.text ?? "").slice(0, 12_000),
+      text: mailText(p).slice(0, 12_000),
       attachments: p.attachments.map((a) => a.filename ?? a.contentType),
     };
   });
@@ -119,7 +119,7 @@ export async function mailAttachments(mb: MailboxConfig, uid: number) {
       from: p.from?.text ?? "",
       subject: p.subject ?? "",
       date: p.date?.toISOString() ?? null,
-      text: (p.text ?? "").slice(0, 4000),
+      text: mailText(p).slice(0, 4000),
       files,
     };
   });
@@ -158,4 +158,17 @@ export async function sendMail(
     ...(mail.inReplyTo ? { inReplyTo: mail.inReplyTo, references: mail.inReplyTo } : {}),
   });
   return info.messageId;
+}
+
+/** Text einer Mail – bei reinen HTML-Mails (Newsletter, Rechnungen von Shops) aus dem HTML gewonnen. */
+export function mailText(p: { text?: string | false; html?: string | false; textAsHtml?: string }): string {
+  const t = typeof p.text === "string" ? p.text.trim() : "";
+  if (t) return t;
+  const h = typeof p.html === "string" ? p.html : p.textAsHtml ?? "";
+  return h.replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<br\s*\/?>|<\/(p|div|tr|li|h[1-6])>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n\n").trim();
 }

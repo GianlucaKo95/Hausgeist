@@ -72,7 +72,7 @@ struct ChatView: View {
                         if busy {
                             HStack(spacing: HG.s8) {
                                 GhostWorking(width: 12)
-                                Text("Harvey kümmert sich darum …").foregroundStyle(.secondary)
+                                Text("\(chatPartner.name) kümmert sich darum …").foregroundStyle(.secondary)
                             }
                             .font(HG.caption)
                             .padding(.vertical, 4)
@@ -249,8 +249,12 @@ struct ChatView: View {
     }
 
     /// Gesprächspartner oben im Titel: der Agent, der zuletzt geantwortet hat
+    /// – wurde in der letzten eigenen Nachricht jemand angesprochen („Benjamin, …“), gilt der schon vor der Antwort.
     private var chatPartner: Persona {
-        Persona.key(messages.last(where: { $0.sender == .ghost })?.agent ?? "koordinator")
+        let lastGhost = messages.lastIndex(where: { $0.sender == .ghost })
+        if let lastMe = messages.lastIndex(where: { $0.sender == .me }), lastMe > (lastGhost ?? -1),
+           let named = Persona.addressed(in: messages[lastMe].text) { return named }
+        return Persona.key(lastGhost.flatMap { messages[$0].agent } ?? "koordinator")
     }
 
     @ViewBuilder

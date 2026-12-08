@@ -152,6 +152,23 @@ struct Persona: Hashable, Identifiable {
     static let harvey = all[0]
     static func key(_ k: String) -> Persona { all.first { $0.key == k } ?? harvey }
 
+    /// Wer in den ersten Worten angesprochen wird – grob phonetisch wie auf dem Server (Catrina → Katrina).
+    static func addressed(in text: String) -> Persona? {
+        func norm(_ w: String) -> String {
+            var s = w.lowercased().folding(options: .diacriticInsensitive, locale: .current)
+                .replacingOccurrences(of: "ph", with: "f").replacingOccurrences(of: "th", with: "t")
+                .replacingOccurrences(of: "c", with: "k").replacingOccurrences(of: "y", with: "i")
+            s = s.filter(\.isLetter)
+            var out = ""; for ch in s where out.last != ch { out.append(ch) }
+            return out
+        }
+        let words = text.split(whereSeparator: { !$0.isLetter }).prefix(4).map { norm(String($0)) }
+        for w in words where w.count >= 3 {
+            if let p = all.first(where: { norm($0.name) == w }) { return p }
+        }
+        return nil
+    }
+
     /// Aus einer Verlaufs-Kategorie („Louis (Finanzen)“ oder alte Namen wie „Finanzen“) die Person bestimmen.
     static func from(category: String?) -> Persona {
         guard let c = category?.lowercased(), !c.isEmpty else { return harvey }
