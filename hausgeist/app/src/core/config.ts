@@ -28,7 +28,9 @@ export const Proactive = z.object({
   max_per_day: z.number().int().min(0).max(20).default(3),
   quiet_start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).default("21:30"),
   quiet_end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).default("07:00"),
-  times: z.array(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)).max(6).default(["11:30", "16:30", "19:15"]),
+  times: z.array(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)).max(6).default(["11:30", "18:00"])
+    // alter Standard mit drei Runden → zwei (Kosten, 08.12.2026)
+    .transform((t) => (t.join(",") === "11:30,16:30,19:15" ? ["11:30", "18:00"] : t)),
 });
 const PersonalIcloud = z.object({ user_id: z.string().uuid(), name: z.string().min(1).max(40), user: z.string(), app_password: z.string() });
 const HaCalendar = z.object({ name: z.string(), entity_id: z.string().regex(/^calendar\.[a-z0-9_]+$/), owner: z.string().default("shared") });
@@ -101,6 +103,8 @@ export const Options = z.object({
   light_model: z.string().default("claude-haiku-5-5"),
   /** Tagesbudget in US-$: darüber läuft alles auf dem kleinen Modell */
   daily_budget_usd: z.number().min(0).default(1),
+  /** Harvey sieht nur seine Weitergabe-, Notiz- und Kalenderwerkzeuge (spart die Hälfte der Grundlast je Chat) */
+  lean_master: z.boolean().default(true),
   /** Uhrzeit für das abendliche Wrap-up (was die Agenten erledigt haben) */
   wrap_up_time: z.string().regex(/^\d{2}:\d{2}$/).default("19:30"),
   supabase_url: z.string().url(),

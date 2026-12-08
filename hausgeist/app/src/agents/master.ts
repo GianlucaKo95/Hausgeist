@@ -389,14 +389,29 @@ ${SAFETY}`;
 
     let reply = "";
     let sessionId: string | undefined;
+    const mainModel = (opts.origin ?? "chat") === "chat" && await bigModelAllowed(this.config.daily_budget_usd) ? this.config.model : this.config.light_model;
+    const systemPrompt = await this.systemPrompt(user);
+    // Schlanker Harvey: als eigener Hauptagent nur mit Weitergabe, Notizen, Selbstverwaltung und Kalender.
+    // Die Fachwerkzeuge bleiben im Werkzeugpool und stehen nur den Fach-Agenten zur Verfügung.
+    const lean = this.config.lean_master !== false;
+    if (lean) {
+      (agents as Record<string, unknown>).harvey = {
+        description: "Koordinator (Hauptagent) – nicht als Unteragent aufrufen.",
+        prompt: systemPrompt,
+        tools: ["Agent", "WebSearch", "WebFetch", ...names("master"), ...names("selbst"), ...names("family")],
+        model: mainModel,
+      };
+    }
     const q = query({
       prompt,
       options: {
+        ...(lean ? { agent: "harvey" } : {}),
         // Der Verteiler leitet weiter und formuliert – dafür reicht das günstige Modell
         // Selbst geschriebene Nachrichten: großes Modell (zuverlässiger beim Delegieren); Hintergrund und
         // überschrittenes Tagesbudget: kleines Modell
-        model: (opts.origin ?? "chat") === "chat" && await bigModelAllowed(this.config.daily_budget_usd) ? this.config.model : this.config.light_model,
-        systemPrompt: await this.systemPrompt(user),
+        model: mainModel,
+        // Beim schlanken Harvey steckt der Prompt im Hauptagenten – hier nicht doppelt schicken
+        systemPrompt: lean ? "Du bist Harvey, der Koordinator des Hausgeists." : systemPrompt,
         tools: ["Agent", "WebSearch", "WebFetch"],
         allowedTools,
         permissionMode: "dontAsk",
