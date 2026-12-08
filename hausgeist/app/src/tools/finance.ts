@@ -7,6 +7,7 @@ import { db } from "../core/db.js";
 import { randomUUID } from "node:crypto";
 import { formatEuro, isValidIban, normalizeIban } from "../core/checks.js";
 import { ok, safe, requireAdult, requireAdmin, type ToolContext } from "./context.js";
+import { visibleAccounts } from "../core/hidden-accounts.js";
 
 const euro = (c: number) => formatEuro(c);
 
@@ -151,10 +152,10 @@ export function financeTools(ctx: ToolContext) {
     tool("list_accounts_and_payees", "Eigene Konten und bekannte Zahlungsempfänger anzeigen.", {}, safe(async () => {
       requireAdult(ctx);
       const [{ data: accounts }, { data: payees }] = await Promise.all([
-        db().from("accounts").select("label, bank, is_default, match_names, holder_id").or(`holder_id.is.null,holder_id.eq.${ctx.user.id}`),
+        db().from("accounts").select("id, label, bank, is_default, match_names, holder_id").or(`holder_id.is.null,holder_id.eq.${ctx.user.id}`),
         db().from("payees").select("name, ibans"),
       ]);
-      return ok({ accounts, payees });
+      return ok({ accounts: visibleAccounts(accounts ?? []).map(({ id: _id, ...a }) => a), payees });
     })),
 
     tool("pending_approvals", "Offene Freigaben (Zahlungen und andere Aktionen).", {}, safe(async () => {

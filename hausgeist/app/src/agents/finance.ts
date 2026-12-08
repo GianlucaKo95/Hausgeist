@@ -7,6 +7,7 @@ import {
 import { HomeAssistant } from "../adapters/homeassistant.js";
 import type { Executor } from "./executor.js";
 import { logger } from "../core/log.js";
+import { visibleAccounts } from "../core/hidden-accounts.js";
 
 const log = logger("finance");
 
@@ -79,9 +80,12 @@ export class FinanceAgent {
 
     const { data: accounts } = await db().from("accounts").select("id, label, match_names, is_default, holder_id");
     // Persönliche Konten nur, wenn die Rechnung von dieser Person kommt oder auf sie lautet (match_names)
-    const all = ((accounts ?? []) as (AccountRule & { holder_id: string | null })[])
+    const all = visibleAccounts((accounts ?? []) as (AccountRule & { holder_id: string | null })[])
       .filter((a) => !a.holder_id || !input.requestedBy || a.holder_id === input.requestedBy.id);
-    const wanted = input.accountLabel ? all.find((a) => a.label.toLowerCase().includes(input.accountLabel!.toLowerCase())) : null;
+    // Gewünschtes Konto per Name – passt der Name auf mehrere (z. B. „Sparkasse“), gewinnt das genaue bzw. das Standardkonto
+    const want = input.accountLabel?.toLowerCase().trim();
+    const hits = want ? all.filter((a) => a.label.toLowerCase().includes(want) || want.includes(a.label.toLowerCase())) : [];
+    const wanted = hits.find((a) => a.label.toLowerCase() === want) ?? (hits.length > 1 ? hits.find((a) => a.is_default) : undefined) ?? hits[0] ?? null;
     const account = wanted ?? suggestAccount(all, input.recipient_name ?? null, payee?.default_account_id ?? null, input.requestedBy?.id ?? null);
     if (!account) warnings.push("Kein Zahlerkonto gefunden – bitte Konten anlegen");
     if (input.requestedBy) warnings.push(`Angefragt von ${input.requestedBy.name}`);

@@ -7,6 +7,7 @@ import { NeedsApprovalError, type FinTSProvider, type TransferHooks, type BankTx
 import { BankingData, anomalies, findRecurring, priceIncrease, findPayment, businessDaysBetween, type Recurring, type AccountSnapshot } from "./banking-data.js";
 import { bankInfo } from "./banks.js";
 import { logger } from "./log.js";
+import { visibleAccounts } from "./hidden-accounts.js";
 
 const log = logger("umsaetze");
 
@@ -38,7 +39,7 @@ export class BankSync {
   async accounts(): Promise<AccountRow[]> {
     const { data, error } = await db().from("accounts").select("id, label, iban, bank, holder_id");
     if (error) throw error;
-    return (data ?? []) as AccountRow[];
+    return visibleAccounts((data ?? []) as AccountRow[]);
   }
 
   /** Ein Konto abrufen. wait = auf Freigabe in der Banking-App warten (nur auf ausdrücklichen Wunsch). */

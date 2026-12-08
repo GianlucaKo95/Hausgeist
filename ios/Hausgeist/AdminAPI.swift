@@ -321,6 +321,7 @@ struct BankAccount: Codable, Identifiable, Hashable {
     var holder_id: String?
     var match_names: [String]
     var is_default: Bool
+    var hidden: Bool? = nil
 }
 
 struct BankAccountSave: Encodable {
@@ -330,6 +331,7 @@ struct BankAccountSave: Encodable {
     var holder_id: String?
     var match_names: [String]
     var is_default: Bool
+    var hidden: Bool
 }
 
 struct Payee: Codable, Identifiable, Hashable {

@@ -6,6 +6,7 @@ import type { PaymentProvider } from "../adapters/payment.js";
 import type { HomeAssistant } from "../adapters/homeassistant.js";
 import type { DocumentAgent } from "./document.js";
 import { logger } from "../core/log.js";
+import { isHiddenAccount } from "../core/hidden-accounts.js";
 
 const log = logger("executor");
 
@@ -38,6 +39,11 @@ export class Executor {
     };
 
     if (!inv || inv.status !== "approved") return;
+    if (account && isHiddenAccount(a.account_id)) {
+      await db().from("invoices").update({ status: "failed", review_note: `Konto ${account.label} ist für den Hausgeist ausgeblendet` }).eq("id", inv.id);
+      await notifyDecider("Zahlung nicht ausgeführt", `${inv.issuer}: Das Konto ${account.label} ist ausgeblendet – ich habe nichts überwiesen. Bitte mit einem anderen Konto neu anstoßen.`);
+      return;
+    }
     if (!account) {
       await db().from("invoices").update({ status: "failed", review_note: "Kein Zahlerkonto" }).eq("id", inv.id);
       await notifyDecider("Zahlung nicht möglich", `${inv.issuer}: kein Zahlerkonto hinterlegt.`);

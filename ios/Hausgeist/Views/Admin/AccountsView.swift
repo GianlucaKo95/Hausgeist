@@ -58,6 +58,7 @@ struct AccountsView: View {
                                     if isAdmin && a.holder_id != nil {
                                         Image(systemName: "lock").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Nur für mich")
                                     }
+                                    if a.hidden == true { Text("Ausgeblendet").font(.caption2.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 2).background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 4)) }
                                     if a.is_default { Text("Standard").font(.caption2.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 2).background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 4)) }
                                 }
                                 Text("\(bankName(a.bank)) · \(formatIBAN(a.iban))").font(.caption).foregroundStyle(.secondary)
@@ -176,6 +177,7 @@ struct AccountForm: View {
     @State private var onlyMe = false
     @State private var matchNames = ""
     @State private var isDefault = false
+    @State private var hidden = false
     @State private var error: String?
     @State private var busy = false
 
@@ -201,6 +203,11 @@ struct AccountForm: View {
                     }
                 }
                 Section {
+                    Toggle("Vom Hausgeist ignorieren", isOn: $hidden)
+                } footer: {
+                    Text("Das Konto bleibt bei der Bank, aber der Hausgeist nutzt es nicht: keine Überweisungen davon, keine Umsätze und kein Kontostand.")
+                }
+                Section {
                     TextField("z. B. KoeVen GbR, Köhni", text: $matchNames)
                 } header: {
                     Text("Bezahlt Rechnungen an")
@@ -223,7 +230,7 @@ struct AccountForm: View {
             .onAppear {
                 if let a = account {
                     label = a.label; bank = a.bank; iban = formatIBAN(a.iban); onlyMe = a.holder_id != nil
-                    matchNames = a.match_names.joined(separator: ", "); isDefault = a.is_default
+                    matchNames = a.match_names.joined(separator: ", "); isDefault = a.is_default; hidden = a.hidden ?? false
                 }
             }
         }
@@ -234,7 +241,7 @@ struct AccountForm: View {
         let names = matchNames.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         do {
             try await APIClient(auth: auth).saveAccount(id: account?.id, BankAccountSave(
-                label: label, bank: bank, iban: iban, holder_id: (!isAdmin || onlyMe) ? meId : nil, match_names: names, is_default: isDefault))
+                label: label, bank: bank, iban: iban, holder_id: (!isAdmin || onlyMe) ? meId : nil, match_names: names, is_default: isDefault && !hidden, hidden: hidden))
             await onSaved()
             dismiss()
         } catch { self.error = error.localizedDescription }

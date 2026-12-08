@@ -25,6 +25,7 @@ const log = logger("admin");
 import { db, audit, listUsers, invalidateUsers } from "./db.js";
 import { AppleCalendar } from "../adapters/calendar.js";
 import type { HomeAssistant } from "../adapters/homeassistant.js";
+import { isHiddenAccount, setHiddenAccount } from "./hidden-accounts.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 type ReadBody = (req: IncomingMessage) => Promise<Record<string, unknown>>;
@@ -212,6 +213,8 @@ const AccountBody = z.object({
   holder_id: z.string().uuid().nullable().optional(),
   match_names: z.array(z.string()).default([]),
   is_default: z.boolean().default(false),
+  /** Vom Hausgeist nicht beachten (keine Zahlungen, Umsätze, Kontostände). */
+  hidden: z.boolean().optional(),
 });
 
 const PayeeBody = z.object({ name: z.string().min(1), iban: z.string(), default_account_id: z.string().uuid().nullable().optional() });
@@ -524,7 +527,7 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       requireAdult(user);
       const { data, error } = await db().from("accounts").select("*").order("label");
       if (error) throw error;
-      const rows = (data ?? []).filter((a) => !a.holder_id || a.holder_id === user.id);
+      const rows = (data ?? []).filter((a) => !a.holder_id || a.holder_id === user.id).map((a) => ({ ...a, hidden: isHiddenAccount(a.id) }));
       json(res, 200, user.role === "admin" ? rows : rows.filter((a) => a.holder_id === user.id));
       return true;
     }
@@ -545,17 +548,21 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       const iban = normalizeIban(b.iban);
       if (b.bank && !loginUsable(config, b.bank, holder, users)) throw new HttpError(403, "Dieser Bankzugang gehört jemand anderem.");
       // Standardkonto: eins unter den gemeinsamen Konten und je Person eins unter ihren persönlichen
-      const isDefault = b.is_default === true;
+      const { hidden, ...body } = b;
+      // Ein ausgeblendetes Konto kann kein Standardkonto sein
+      const isDefault = b.is_default === true && hidden !== true;
       if (isDefault) {
         const clear = db().from("accounts").update({ is_default: false }).eq("is_default", true);
         await (holder ? clear.eq("holder_id", holder) : clear.is("holder_id", null));
       }
       // Bankzugang aus der IBAN bestimmen, wenn keiner gewählt ist (bevorzugt der eigene)
       const personalKey = holder ? `${keyForBlz(iban.slice(4, 12))}_${holder.replace(/-/g, "").slice(0, 8)}` : null;
-      const row = { ...b, is_default: isDefault, bank: b.bank || loginFor(config, iban, holder, users) || personalKey || keyForBlz(iban.slice(4, 12)), iban, holder_id: holder };
-      const q = accRoute[1] ? db().from("accounts").update(row).eq("id", accRoute[1]) : db().from("accounts").insert(row);
-      const { error } = await q;
+      const row = { ...body, is_default: isDefault, bank: b.bank || loginFor(config, iban, holder, users) || personalKey || keyForBlz(iban.slice(4, 12)), iban, holder_id: holder };
+      const q = accRoute[1] ? db().from("accounts").update(row).eq("id", accRoute[1]).select("id") : db().from("accounts").insert(row).select("id");
+      const { data: saved, error } = await q;
       if (error) throw new HttpError(400, error.message);
+      const savedId = accRoute[1] ?? (saved as { id: string }[] | null)?.[0]?.id;
+      if (savedId && hidden !== undefined) setHiddenAccount(savedId, hidden);
       await audit({ agent: "admin", action: "account_saved", level: 1, result: b.label, user_id: user.id });
       json(res, 200, { ok: true });
       return true;
