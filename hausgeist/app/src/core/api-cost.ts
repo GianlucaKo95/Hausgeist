@@ -8,7 +8,7 @@ const log = logger("kosten");
 /**
  * Direkte API-Aufrufe (Mail-Sortierung, Themen-Zuordnung, Belegerkennung, Push-Sammler …) liefen bisher an
  * der Kostenzählung vorbei. Hier werden sie mitgezählt und alle 30 Minuten gesammelt protokolliert.
- * Preise je Million Tokens: Sonnet aus den SDK-Abrechnungen abgeleitet, Haiku geschätzt (¼ von Sonnet).
+ * Preise je Million Tokens (Stand Dez. 2026): Sonnet aus den SDK-Abrechnungen abgeleitet, Haiku geschätzt (¼ von Sonnet).
  */
 const PRICE: Record<string, { in: number; out: number; read: number; write: number }> = {
   sonnet: { in: 2, out: 10, read: 0.1, write: 2.5 },
