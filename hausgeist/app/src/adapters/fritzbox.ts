@@ -280,14 +280,56 @@ export class FritzBox {
     }
   }
 
-  /** Netzwerkgeräte aus der Weboberfläche – inkl. „zuletzt verbunden“ (ipv4.lastused, Unix-Sekunden). */
-  async webDevices(): Promise<{ uid: string; name: string; mac?: string; active: boolean; lastUsed?: string }[]> {
-    const d = await this.web("netDev") as { data?: { active?: unknown[]; passive?: unknown[] } };
+  /**
+   * REST-Schnittstelle der Oberfläche (FRITZ!OS 7.39+ / 8.x: /api/v0/generic/<modul>), wie sie die neue Weboberfläche nutzt.
+   * Die alte data.php liefert auf neueren Boxen für manche Seiten nur noch die Startseite.
+   */
+  async rest(method: "GET" | "PUT" | "POST" | "DELETE", path: string, body?: unknown): Promise<{ status: number; data: unknown }> {
+    const sid = await this.webSid();
+    const host = `http://${this.config.fritzbox.host || "fritz.box"}`;
+    const url = `${host}${path.startsWith("/") ? path : `/api/v0/${path}`}`;
+    const res = await fetch(url, {
+      method, signal: AbortSignal.timeout(20000),
+      headers: { AUTHORIZATION: `AVM-SID ${sid}`, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    if (res.status === 401 || res.status === 403) this.sid = null;
+    let data: unknown = text.slice(0, 6000);
+    try { data = text ? JSON.parse(text) : null; } catch { /* Text */ }
+    return { status: res.status, data };
+  }
+
+  /** Geräteliste über REST – probiert die bekannten Pfade. */
+  private async restDevices(): Promise<{ path: string; list: Record<string, unknown>[] } | null> {
+    for (const path of ["/api/v0/generic/landevice/landevice", "/api/v0/generic/landevice", "/api/v0/landevice/landevice"]) {
+      try {
+        const r = await this.rest("GET", path);
+        if (r.status !== 200) continue;
+        const d = r.data as unknown;
+        const list = Array.isArray(d) ? d : (d as { landevice?: unknown })?.landevice;
+        if (Array.isArray(list) && list.length) return { path, list: list as Record<string, unknown>[] };
+      } catch { /* nächster Pfad */ }
+    }
+    return null;
+  }
+
+  /** Netzwerkgeräte aus der Weboberfläche – inkl. „zuletzt verbunden“ (Unix-Sekunden). */
+  async webDevices(): Promise<{ uid: string; name: string; mac?: string; ip?: string; active: boolean; lastUsed?: string }[]> {
+    const day = (v: unknown) => { const ts = Number(v ?? 0); return ts > 1e9 ? new Date(ts * 1000).toISOString().slice(0, 10) : undefined; };
+    const rest = await this.restDevices();
+    if (rest) {
+      return rest.list.map((x) => ({
+        uid: String(x.UID ?? x.uid ?? x._node ?? ""), name: String(x.name ?? x.friendly_name ?? ""),
+        mac: x.mac ? String(x.mac) : undefined, ip: x.ipv4 && typeof x.ipv4 === "string" ? x.ipv4 : (x.ip ? String(x.ip) : undefined),
+        active: String(x.active ?? "0") === "1" || x.active === true,
+        lastUsed: day(x.lastused ?? x.last_used ?? (x.ipv4 as { lastused?: unknown } | undefined)?.lastused),
+      })).filter((x) => x.uid);
+    }
+    const d = await this.web("netDev", { initial: "" }) as { data?: { active?: unknown[]; passive?: unknown[] } };
     const pick = (x: Record<string, unknown>, active: boolean) => {
-      const ip = (x.ipv4 ?? {}) as { lastused?: number | string };
-      const ts = Number(ip.lastused ?? x.lastused ?? 0);
-      return { uid: String(x.UID ?? x.uid ?? ""), name: String(x.name ?? ""), mac: x.mac ? String(x.mac) : undefined, active,
-        lastUsed: ts > 1e9 ? new Date(ts * 1000).toISOString().slice(0, 10) : undefined };
+      const ip = (x.ipv4 ?? {}) as { lastused?: number | string; ip?: string };
+      return { uid: String(x.UID ?? x.uid ?? ""), name: String(x.name ?? ""), mac: x.mac ? String(x.mac) : undefined, ip: ip.ip, active, lastUsed: day(ip.lastused ?? x.lastused) };
     };
     const act = (d.data?.active ?? []) as Record<string, unknown>[];
     const pas = (d.data?.passive ?? []) as Record<string, unknown>[];
@@ -295,9 +337,20 @@ export class FritzBox {
     return [...act.map((x) => pick(x, true)), ...pas.map((x) => pick(x, false))].filter((x) => x.uid);
   }
 
-  /** Inaktives Gerät löschen – probiert die bekannten Varianten der Oberfläche und prüft danach. */
+  /** Inaktives Gerät löschen – erst über REST, sonst die bekannten data.php-Varianten; prüft danach. */
   async webDeleteDevice(uid: string): Promise<{ deleted: boolean; tried: string[] }> {
     const tried: string[] = [];
+    const gone = async () => !(await this.webDevices()).some((x) => x.uid === uid);
+    const target = (await this.webDevices()).find((x) => x.uid === uid);
+    if (!target) return { deleted: true, tried: ["war nicht (mehr) in der Liste"] };
+    if (target.active) throw new Error("Gerät ist gerade verbunden – aktive Geräte lösche ich nicht.");
+    for (const path of [`/api/v0/generic/landevice/landevice/${uid}`, `/api/v0/landevice/landevice/${uid}`]) {
+      try {
+        const r = await this.rest("DELETE", path);
+        tried.push(`DELETE ${path}: ${r.status}`);
+        if (r.status < 300 && await gone()) return { deleted: true, tried };
+      } catch (e) { tried.push(`DELETE ${path}: ${e instanceof Error ? e.message.slice(0, 100) : e}`); }
+    }
     const variants: [string, Record<string, string>][] = [
       ["edit_device", { dev: uid, delete: "" }],
       ["netDev", { delete: uid }],
@@ -305,8 +358,7 @@ export class FritzBox {
     ];
     for (const [page, params] of variants) {
       try { await this.web(page, params); tried.push(`${page}: gesendet`); } catch (e) { tried.push(`${page}: ${e instanceof Error ? e.message.slice(0, 120) : e}`); continue; }
-      const still = (await this.webDevices()).some((x) => x.uid === uid);
-      if (!still) return { deleted: true, tried };
+      if (await gone()) return { deleted: true, tried };
     }
     return { deleted: false, tried };
   }

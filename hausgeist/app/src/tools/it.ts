@@ -58,6 +58,30 @@ Bekannt: page="netDev" listet Geräte (aktiv/inaktiv, mit UID „landevice…“
       return ok(await ctx.fritz.web(a.page, a.params));
     })),
 
+    tool("fritz_rest", `REST-Schnittstelle der FRITZ!Box-Oberfläche (neuere FRITZ!OS-Versionen; die alte data.php liefert dort oft nur die Startseite).
+Pfade: "/api/v0/generic/<modul>" bzw. "/api/v0/generic/<modul>/<liste>/<id>", z. B. GET /api/v0/generic/landevice/landevice (Geräte mit UID), DELETE /api/v0/generic/landevice/landevice/<UID>. Methoden GET/PUT/POST/DELETE, body als JSON.`, {
+      method: z.enum(["GET", "PUT", "POST", "DELETE"]).default("GET"), path: z.string().min(2), body: z.record(z.string(), z.unknown()).optional(),
+    }, safe(async (a) => {
+      requireAdmin(ctx);
+      const r = await ctx.fritz.rest(a.method, a.path, a.body);
+      return ok({ status: r.status, data: JSON.stringify(r.data).length > 15000 ? JSON.stringify(r.data).slice(0, 15000) + " …(gekürzt)" : r.data });
+    })),
+
+    tool("fritz_delete_devices", "Mehrere inaktive Netzwerkgeräte auf einmal aus der FRITZ!Box-Liste löschen (uids aus fritz_devices_all). Aktive Geräte werden übersprungen; jedes Ergebnis wird geprüft.", {
+      uids: z.array(z.string().min(3)).min(1).max(200),
+    }, safe(async (a) => {
+      requireAdmin(ctx);
+      const done: string[] = []; const failed: { uid: string; why: string }[] = [];
+      for (const uid of a.uids) {
+        try {
+          const r = await ctx.fritz.webDeleteDevice(uid);
+          if (r.deleted) done.push(uid); else failed.push({ uid, why: r.tried.join(" | ").slice(0, 300) });
+        } catch (e) { failed.push({ uid, why: e instanceof Error ? e.message : String(e) }); }
+        if (failed.length >= 3 && !done.length) break; // geht grundsätzlich nicht – nicht 200-mal probieren
+      }
+      return ok({ geloescht: done.length, fehlgeschlagen: failed.slice(0, 10), nicht_versucht: a.uids.length - done.length - failed.length });
+    })),
+
     tool("fritz_devices_all", "Alle Netzwerkgeräte der FRITZ!Box aus der Weboberfläche, aktiv und inaktiv, mit „zuletzt verbunden“ (lastUsed) – für Aufräumen nach Alter.", {}, safe(async () => {
       requireAdmin(ctx);
       return ok(await ctx.fritz.webDevices());
