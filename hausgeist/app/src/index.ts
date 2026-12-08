@@ -3,6 +3,8 @@ import { topicRouter } from "./core/topic-router.js";
 import { Parcels } from "./core/parcels.js";
 import { LifeKnowledge } from "./core/life-knowledge.js";
 import { initHiddenAccounts } from "./core/hidden-accounts.js";
+import { initCostBudget } from "./core/cost-budget.js";
+import { trackDirectApiCosts } from "./core/api-cost.js";
 import { startLifeWatch } from "./core/life-watch.js";
 import { MailWorker } from "./core/mail-worker.js";
 import { PushDigest, DIGEST_TITLES } from "./core/push-digest.js";
@@ -148,6 +150,8 @@ async function main() {
   const intake = new IntakeAgent(config, ha, documents, finance, actions);
   const life = new LifeKnowledge(config.dataDir);
   initHiddenAccounts(config.dataDir);
+  initCostBudget(config.dataDir);
+  trackDirectApiCosts();
   intake.life = life;
   // Jede neue Mail sofort prüfen (Harvey + Team); Pakete verfolgen
   const parcels = new Parcels(config);

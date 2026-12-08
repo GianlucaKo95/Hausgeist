@@ -1,4 +1,4 @@
-import { addSpent, bigModelAllowed } from "../core/cost-budget.js";
+import { addSpent, bigModelAllowed, sessionDelta } from "../core/cost-budget.js";
 import { TEAM_TEXT, agentLabel, addressedAgent, AGENT_PERSONAS, voiceFor } from "../core/agent-names.js";
 import type { ActionOrigin } from "../core/checks.js";
 import { selfTools } from "../tools/self.js";
@@ -455,8 +455,10 @@ ${SAFETY}`;
       if (m.type === "result") {
         sessionId = m.session_id;
         reply = m.subtype === "success" ? m.result : `Das hat nicht geklappt (${m.subtype}).`;
-        addSpent(m.total_cost_usd);
-        await audit({ agent: "master", action: "chat", level: 0, user_id: user.id, result: m.subtype, detail: { turns: m.num_turns, cost_usd: m.total_cost_usd, models: Object.fromEntries(Object.entries(m.modelUsage ?? {}).map(([k, u]) => [k, { in: u.inputTokens, out: u.outputTokens, cache_read: u.cacheReadInputTokens, cache_write: u.cacheCreationInputTokens, usd: u.costUSD }])) } });
+        const cum = Object.fromEntries(Object.entries(m.modelUsage ?? {}).map(([k, u]) => [k, { in: u.inputTokens, out: u.outputTokens, cache_read: u.cacheReadInputTokens, cache_write: u.cacheCreationInputTokens, usd: u.costUSD }]));
+        const d = sessionDelta(m.session_id, m.total_cost_usd, cum);
+        addSpent(d.usd);
+        await audit({ agent: "master", action: "chat", level: 0, user_id: user.id, result: m.subtype, detail: { turns: m.num_turns, cost_usd: d.usd, models: d.models, session_cost_usd: m.total_cost_usd } });
       }
     }
     if (sessionId && session) {
