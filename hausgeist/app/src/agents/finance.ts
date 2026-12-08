@@ -95,7 +95,25 @@ export class FinanceAgent {
     if (input.duplicateChecked) warnings.push("[Doppelzahlung geprüft]");
 
     const reference = input.reference ?? input.invoice_number ?? null;
-    const { data: invoice, error } = await db()
+    // Erneuter Anlauf für dieselbe Zahlung (gleicher Empfänger, IBAN, Betrag; vorher fehlgeschlagen oder
+    // noch offen): an die bestehende Rechnung hängen statt eine weitere anzulegen. Offene alte Freigaben
+    // verfallen, damit nicht zwei gleichzeitig freigegeben werden können.
+    const since30 = new Date(Date.now() - 30 * 86_400_000).toISOString();
+    const { data: prior } = await db().from("invoices").select("id, issuer, created_at")
+      .eq("iban", iban).eq("amount_cents", input.amount_cents).in("status", ["failed", "pending_approval"])
+      .gte("created_at", since30).order("created_at", { ascending: false }).limit(5);
+    const same = (prior ?? []).find((p) => p.issuer.toLowerCase().slice(0, 12) === input.issuer.toLowerCase().slice(0, 12)) ?? (prior ?? [])[0];
+    const fields = {
+      issuer: input.issuer, recipient_name: input.recipient_name ?? null, invoice_number: input.invoice_number ?? null,
+      invoice_date: input.invoice_date ?? null, due_date: input.due_date ?? null, amount_cents: input.amount_cents,
+      currency: "EUR", iban, bic: input.bic ?? null, reference, category: input.category ?? null,
+      payee_id: payee?.id ?? null, payee_status: pStatus, suggested_account_id: account?.id ?? null,
+      status: "pending_approval", review_note: warnings.join(" | ") || null,
+    };
+    if (same) await db().from("approvals").update({ status: "expired" }).eq("invoice_id", same.id).eq("status", "pending");
+    const { data: invoice, error } = same
+      ? await db().from("invoices").update(fields).eq("id", same.id).select("id").single()
+      : await db()
       .from("invoices")
       .insert({
         mailbox: input.source, message_id: input.messageId ?? null, source_sha256: input.sha, duplicate_key: dupKey,

@@ -82,15 +82,25 @@ jobs:
     needs: docker
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # Freigaben nacheinander – zwei schnelle Pushes kollidierten sonst in config.yaml
+    concurrency:
+      group: addon-publish
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
       - name: Version in config.yaml freigeben
         run: |
-          next=$(tr -d ' \n' < hausgeist/next-version)
+          # Version aus dem Commit dieses Laufs (dafür wurde das Image gebaut), aber auf dem aktuellen main freigeben
+          next=$(git show ${{ github.sha }}:hausgeist/next-version | tr -d ' \n')
           current=$(sed -nE 's/^version: *"?([^"]+)"?/\1/p' hausgeist/config.yaml)
           if [ "$next" = "$current" ]; then echo "Version $current ist schon freigegeben"; exit 0; fi
+          newest=$(printf '%s\n%s\n' "$next" "$current" | sort -V | tail -1)
+          if [ "$newest" != "$next" ]; then echo "Neuere Version $current ist schon freigegeben"; exit 0; fi
           sed -i -E "s/^version: .*/version: \"$next\"/" hausgeist/config.yaml
           git config user.name "hausgeist-ci"
           git config user.email "ci@users.noreply.github.com"

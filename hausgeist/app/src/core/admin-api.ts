@@ -25,6 +25,8 @@ const log = logger("admin");
 import { db, audit, listUsers, invalidateUsers } from "./db.js";
 import { AppleCalendar } from "../adapters/calendar.js";
 import type { HomeAssistant } from "../adapters/homeassistant.js";
+import { activity, startedAt } from "./log.js";
+import { spentToday } from "./cost-budget.js";
 import { isHiddenAccount, isRemovedAccount, isRemovedIban, markRemoved, setHiddenAccount, unmarkRemoved } from "./hidden-accounts.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
@@ -46,6 +48,15 @@ export interface AdminDeps {
 
 interface BankJob { user_id: string; status: "running" | "done" | "error"; approval: boolean; at: number; result?: unknown; error?: string }
 const bankJobs = new Map<string, BankJob>();
+
+/** Bereiche für die Statusseite (Logger-Namen → Anzeige). */
+const AREA_LABEL: Record<string, string> = {
+  communication: "Mail-Postfächer", "mail-sofort": "Mail-Bearbeitung", intake: "Belege und Rechnungen", finance: "Rechnungen",
+  executor: "Überweisungen", payment: "Bankverbindung", umsaetze: "Umsatzabruf", pakete: "Paketverfolgung (DHL)",
+  fonds: "Depot (Alpaca)", kalender: "Kalender", ha: "Home Assistant", "db-wache": "Datenbank", push: "Push-Benachrichtigungen",
+  mitteilungen: "Mitteilungen", master: "Agenten", routinen: "Routinen", einkauf: "Einkaufslisten", tv: "Fernseher",
+  document: "Dokumentenablage", lebenswissen: "Lebenswissen", themen: "Chat-Themen", kosten: "Kostenzählung",
+};
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -583,6 +594,26 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
     }
 
     // ── Kontostände und Umsätze (nur lesend) ─────────────────────────────
+    if (route === "status" && method === "GET") {
+      requireAdult(user);
+      const day = 48 * 3_600_000;
+      const areas = [...activity.entries()].map(([key, a]) => {
+        const recent = a.errors.filter((e) => Date.now() - e.at < day);
+        const last = recent[recent.length - 1];
+        return { key, label: AREA_LABEL[key] ?? key, last_active: new Date(a.last).toISOString(), errors_48h: recent.length,
+          last_error: last?.msg ?? null, last_error_at: last ? new Date(last.at).toISOString() : null };
+      }).filter((a) => AREA_LABEL[a.key]).sort((x, y) => y.errors_48h - x.errors_48h || x.label.localeCompare(y.label));
+      const banks = d.banking ? (await d.banking.accounts()).filter((a) => !a.holder_id || a.holder_id === user.id).map((a) => {
+        const s = d.banking!.data.get(a.id);
+        return { label: a.label, status: s?.status ?? "neu", fetched_at: s?.fetched_at ?? null, error: s?.error ?? null };
+      }) : [];
+      json(res, 200, {
+        version: process.env.HAUSGEIST_VERSION ?? "dev", started_at: new Date(startedAt).toISOString(),
+        cost_today_usd: Number((await spentToday().catch(() => 0)).toFixed(3)), budget_usd: d.config.daily_budget_usd,
+        banks, areas,
+      });
+      return true;
+    }
     if (route === "bank/overview" && method === "GET") {
       requireAdult(user);
       if (!d.banking) throw new HttpError(404, "Nicht verfügbar");

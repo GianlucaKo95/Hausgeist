@@ -472,6 +472,11 @@ extension APIClient {
         throw APIError.http(408, "Der Test dauert ungewöhnlich lange – bitte später erneut versuchen")
     }
 
+    func systemStatus() async throws -> SystemStatus {
+        if AppConfig.isDemo { return SystemStatus(version: "demo", started_at: ISO8601DateFormatter().string(from: Date()), cost_today_usd: 0.12, budget_usd: 1, banks: [], areas: []) }
+        return try await request("api/admin/status")
+    }
+
     func bankOverview() async throws -> BankOverview {
         if AppConfig.isDemo { return BankOverview(enabled: true, accounts: [], upcoming: [], recurring: []) }
         return try await request("api/admin/bank/overview")

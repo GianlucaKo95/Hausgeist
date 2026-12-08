@@ -29,6 +29,7 @@ struct AdminSection: View {
                 if me.role != "admin" {
                     NavigationLink { MyICloudView() } label: { HGIconLabel(title: "Mein iCloud-Kalender", symbol: "calendar.badge.clock", color: Persona.key("family").color) }
                 }
+                NavigationLink { SystemStatusView() } label: { HGIconLabel(title: "Systemstatus", symbol: "stethoscope", color: Persona.key("it").color) }
             } header: {
                 Text(me.role == "admin" ? "Post und Geld" : "Meine Post, Konten und Kalender")
             } footer: {
