@@ -18,6 +18,14 @@ const log = {
 export function fintsTrail(): string[] { return trail.splice(0); }
 const require = createRequire(import.meta.url);
 const fints = require("fints-lib") as typeof Fints;
+// Die Bibliothek kennt HITANS v7 mit 30 Feldern je Verfahren – laut FinTS-Spezifikation sind es 26
+// (v6 + fünf Decoupled-Felder). Mit der falschen Länge geraten ab dem zweiten Verfahren alle Werte durcheinander
+// (apoBank: Verfahren „/2048“, „Aufforderung/0“). Hier richtigstellen.
+{
+  const map = (fints as unknown as { tanMethodArgumentMap: Map<number, string[]> }).tanMethodArgumentMap;
+  const v6 = map.get(6);
+  if (v6) map.set(7, [...v6, "decoupledMaxStatusRequests", "decoupledWaitBeforeFirstStatusRequest", "decoupledWaitBetweenStatusRequests", "decoupledManualConfirmationAllowed", "decoupledAutoConfirmationAllowed"]);
+}
 const pain = require(require.resolve("fints-lib/dist/pain.js")) as {
   selectPain001Descriptor(formats: string[]): unknown;
   buildCreditTransferSubmission(req: unknown, account: unknown, descriptor: unknown): unknown;
@@ -365,6 +373,9 @@ export function fixDecoupledTiming(methods: TanMethodLike[]): void {
   }
 }
 
+/** Banken, die im HKTAN die Bezeichnung des TAN-Mediums verlangen (sonst 9010 „Nachricht ungültig“). */
+const NEEDS_MEDIUM = new Set<string>();
+
 /** Je BLZ: Synchronisierung braucht HKTAN in dieser Version (0 = ohne). */
 const SYNC_VARIANT = new Map<string, number>();
 
@@ -487,6 +498,7 @@ export class FinTSProvider implements PaymentProvider {
             this.spaNeedsTan = true; // nochmal, diesmal mit HKTAN zur Kontenliste
           }
         }
+        if (NEEDS_MEDIUM.has(blz) && !this.knownMedium()) await this.medium().catch(() => undefined);
         if (existing) return super.accounts(existing);
         const dialog = this.createDialog();
         await dialog.sync();
@@ -499,7 +511,15 @@ export class FinTSProvider implements PaymentProvider {
           response = await dd.send((this as unknown as { createRequest(d: unknown, s: unknown[]): unknown }).createRequest(dialog, segments)) as unknown as typeof response;
         } catch (e) {
           if (e instanceof fints.TanRequiredError) throw e;
-          throw tagStep(e, "Kontenliste mit HKTAN");
+          const msg = e instanceof Error ? e.message : String(e);
+          if (/9010/.test(msg) && !NEEDS_MEDIUM.has(blz)) {
+            // Vermutlich fehlt die Gerätebezeichnung im HKTAN – ab jetzt mitschicken und neu versuchen
+            NEEDS_MEDIUM.add(blz);
+            await dialog.end().catch(() => undefined);
+            log.info(`Kontenliste mit HKTAN: 9010 – Bank verlangt wohl die TAN-Medium-Bezeichnung, neuer Versuch`);
+            return this.accounts();
+          }
+          throw tagStep(e, `Kontenliste mit HKTAN${NEEDS_MEDIUM.has(blz) ? ` (TAN-Medium ${this.knownMedium() ? `„${this.knownMedium()}“` : "unbekannt"}; ${this.hgMediumNote})` : ""}`);
         }
         await dialog.end();
         const hispa = response.findSegment(fints.HISPA);
@@ -514,6 +534,9 @@ export class FinTSProvider implements PaymentProvider {
       /** TAN-Medium aus den Einstellungen des Bankzugangs (hat Vorrang) */
       hgTanMedium?: string;
       hgMediumNote = "";
+
+      /** Schon bekannte Gerätebezeichnung (von der Bank oder aus den Einstellungen). */
+      knownMedium(): string | undefined { return (this.tanMedium ?? undefined) || this.hgTanMedium || undefined; }
 
       /** Aktives TAN-Medium der Person bei der Bank (HKTAB, Version 5 dann 4) – einmal je Sitzung. */
       private async medium(): Promise<string | undefined> {
@@ -739,7 +762,20 @@ export class FinTSProvider implements PaymentProvider {
         const d = super.createDialog(cfg);
         const dd = d as unknown as DialogInternals;
         const origSync = dd.sync.bind(d);
-        const origSend = dd.send.bind(d);
+        const rawSendFn = dd.send.bind(d);
+        // Verlangt die Bank die Gerätebezeichnung, sie in jedes HKTAN (Prozess 4) eintragen
+        const origSend = async (raw: unknown) => {
+          const medium = NEEDS_MEDIUM.has(blz) ? this.knownMedium() : undefined;
+          if (medium) {
+            for (const sg of (raw as { segments: { type?: string; version?: number; process?: string; segmentReference?: string; serialize: () => unknown[] }[] }).segments) {
+              if (sg.type !== "HKTAN" || (sg.version ?? 0) < 6 || (sg.process ?? "4") !== "4") continue;
+              const ref = sg.segmentReference ?? "";
+              sg.serialize = () => ["4", ref, "", "", "", "", "", "", "", "", medium];
+            }
+          }
+          return rawSendFn(raw);
+        };
+        dd.send = origSend as typeof dd.send;
         dd.sync = async () => {
           let r: unknown;
           // Manche Banken (apoBank) verlangen schon in der Synchronisierung ein HKTAN (Prozess 4 zu HKIDN) –
