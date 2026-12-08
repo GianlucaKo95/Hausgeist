@@ -7,6 +7,7 @@ import type { HomeAssistant } from "../adapters/homeassistant.js";
 import type { DocumentAgent } from "./document.js";
 import { logger } from "../core/log.js";
 import { isHiddenAccount } from "../core/hidden-accounts.js";
+import type { BankSync } from "../core/banking-sync.js";
 
 const log = logger("executor");
 
@@ -15,6 +16,9 @@ const log = logger("executor");
  * zahlt ausschließlich mit den eingefrorenen Werten der Freigabe.
  */
 export class Executor {
+  /** Umsatzabruf – für den Doppelzahlungs-Check vor jeder Überweisung. */
+  banking?: BankSync;
+
   constructor(
     private readonly payments: PaymentProvider,
     private readonly ha: HomeAssistant,
@@ -27,7 +31,7 @@ export class Executor {
       log.error(`Freigabe ${approvalId} nicht freigegeben – Abbruch`);
       return;
     }
-    const { data: inv } = await db().from("invoices").select("id, issuer, status, review_note").eq("id", a.invoice_id).single();
+    const { data: inv } = await db().from("invoices").select("id, issuer, status, review_note, created_at").eq("id", a.invoice_id).single();
     const { data: account } = a.account_id
       ? await db().from("accounts").select("iban, label, bank, holder_id").eq("id", a.account_id).single()
       : { data: null };
@@ -55,6 +59,36 @@ export class Executor {
       log.error(`Freigabe ${approvalId}: persönliches Konto, aber nicht vom Inhaber freigegeben – Abbruch`);
       await db().from("invoices").update({ status: "failed", review_note: "Persönliches Konto – nur der Inhaber kann freigeben" }).eq("id", inv.id);
       return;
+    }
+    // Doppelzahlungen verhindern: Ist dieselbe Zahlung schon im Konto gebucht oder läuft ein früherer Versuch
+    // (jede Wiederholung ist eine eigene Rechnung), dessen Ausgang noch unklar ist? Dann nicht überweisen.
+    const note = String((inv as { review_note?: string | null }).review_note ?? "");
+    if (this.banking && a.iban && !note.includes("[Doppelzahlung geprüft]")) {
+      try {
+        const chk = await this.banking.paymentCheck({
+          iban: a.iban, amount_cents: a.amount_cents, issuer: inv.issuer, reference: a.reference ?? "", payerAccountId: a.account_id,
+          since: String((inv as { created_at?: string }).created_at ?? a.decided_at ?? new Date().toISOString()), excludeApprovalId: a.id,
+        });
+        if (chk.booked.length) {
+          const h = chk.booked[0];
+          const when = new Date(`${h.tx.date}T12:00:00Z`).toLocaleDateString("de-DE");
+          await db().from("invoices").update({ status: "paid", review_note: `Schon bezahlt – Buchung vom ${when} auf ${h.account}; nicht erneut überwiesen` }).eq("id", inv.id);
+          await notifyDecider("Nicht überwiesen – schon bezahlt", `${inv.issuer}: ${formatEuro(a.amount_cents)} ist bereits am ${when} von ${h.account} abgegangen. Ich habe nicht noch einmal überwiesen.`);
+          await audit({ agent: "executor", action: "transfer", level: 2, result: "already_paid", ref_table: "approvals", ref_id: approvalId, detail: { tx: h.tx.id, account: h.account } });
+          return;
+        }
+        if (chk.unclear.length) {
+          const t = chk.unclear[0];
+          const when = new Date(t.decided_at).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+          await db().from("invoices").update({ status: "failed", review_note: `Zurückgehalten: früherer Versuch vom ${when} (${t.account}) noch nicht im Konto sichtbar – könnte trotzdem durchgegangen sein` }).eq("id", inv.id);
+          await notifyDecider("Überweisung zurückgehalten",
+            `${inv.issuer}: ${formatEuro(a.amount_cents)} – es gab schon einen Versuch am ${when} von ${t.account}, der noch nicht im Konto auftaucht. Damit nicht doppelt bezahlt wird, habe ich nichts überwiesen. Ich prüfe die Umsätze weiter${chk.fresh ? "" : " (gerade kein frischer Abruf möglich)"}. Wenn sicher ist, dass nichts rausging, sag „trotzdem überweisen“.`);
+          await audit({ agent: "executor", action: "transfer", level: 2, result: "held_duplicate", ref_table: "approvals", ref_id: approvalId, detail: chk });
+          return;
+        }
+      } catch (e) {
+        log.warn(`Doppelzahlungs-Check für ${inv.issuer} fehlgeschlagen: ${e instanceof Error ? e.message : e}`);
+      }
     }
     await db().from("invoices").update({ status: "paying" }).eq("id", inv.id);
     const holder = account.holder_id ? (await listUsers()).find((u) => u.id === account.holder_id) : undefined;

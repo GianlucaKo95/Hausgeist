@@ -45,3 +45,10 @@ test("Fristen und einmalige Meldung", () => {
   assert.ok(l.once("k"));
   assert.ok(!l.once("k"));
 });
+
+import { findPayments } from "../dist/core/banking-data.js";
+test("Doppelzahlungen: alle passenden Abbuchungen werden gefunden", () => {
+  const tx = (id, date, cents, iban) => ({ id, date, amount_cents: cents, name: "Wirtschaftsbetriebe Duisburg", iban, purpose: "", debit_order: false });
+  const txs = [tx("a", "2026-12-04", -10084, "DE11"), tx("b", "2026-12-05", -10084, "DE11"), tx("c", "2026-12-05", -10084, "DE22"), tx("d", "2026-12-01", -10084, "DE11")];
+  assert.deepEqual(findPayments(txs, { iban: "DE11", amount_cents: 10084, since: "2026-12-04T08:00:00Z" }).map((t) => t.id), ["a", "b"]);
+});

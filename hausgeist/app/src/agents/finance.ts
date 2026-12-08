@@ -41,6 +41,8 @@ export interface PaymentInput {
   requestedBy?: AppUser | null;
   /** Namensabgleich der Bank ergab Abweichung, die Person will trotzdem überweisen */
   acceptNameMismatch?: boolean;
+  /** Nutzer hat bestätigt: früherer Versuch ist sicher nicht durchgegangen – Doppelzahlungs-Sperre aufheben. */
+  duplicateChecked?: boolean;
 }
 
 /**
@@ -90,6 +92,7 @@ export class FinanceAgent {
     if (!account) warnings.push("Kein Zahlerkonto gefunden – bitte Konten anlegen");
     if (input.requestedBy) warnings.push(`Angefragt von ${input.requestedBy.name}`);
     if (input.acceptNameMismatch) warnings.push("[Namensabgleich bestätigt]");
+    if (input.duplicateChecked) warnings.push("[Doppelzahlung geprüft]");
 
     const reference = input.reference ?? input.invoice_number ?? null;
     const { data: invoice, error } = await db()

@@ -176,10 +176,11 @@ export function financeTools(ctx: ToolContext) {
       account: z.string().optional().describe("Wunschkonto, z. B. DKB"),
       category: z.string().optional(),
       name_mismatch_ok: z.boolean().default(false).describe("Nur wenn der Namensabgleich der Bank vorher abwich (Name passt nicht/ungefähr) und der Nutzer ausdrücklich sagt, es soll trotzdem raus"),
+      duplicate_ok: z.boolean().default(false).describe("Nur wenn eine Überweisung wegen eines früheren, noch nicht gebuchten Versuchs zurückgehalten wurde und der Nutzer ausdrücklich bestätigt, dass nichts rausging („trotzdem überweisen“)"),
     }, safe(async (a) => {
       requireAdult(ctx);
       const r = await ctx.finance.createPaymentRequest({
-        acceptNameMismatch: a.name_mismatch_ok,
+        acceptNameMismatch: a.name_mismatch_ok, duplicateChecked: a.duplicate_ok,
         source: "chat", sha: `manual:${randomUUID()}`, issuer: a.payee, iban: a.iban,
         amount_cents: Math.round(a.amount_euro * 100), reference: a.reference, due_date: a.due_date ?? null,
         accountLabel: a.account ?? null, category: a.category ?? null, requestedBy: ctx.user,

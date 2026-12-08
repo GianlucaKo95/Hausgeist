@@ -191,6 +191,7 @@ async function main() {
   let settingsRef: SettingsStore | undefined;
   const saveSettings = async (patch: Record<string, unknown>) => { await settingsRef?.update(patch); };
   const banking = new BankSync(config, fints);
+  executor.banking = banking;
   const base = { life, fund, parcels, config, ha, calendar, paperless, actions, finance, intake, shopping, fritz, pc, positions, tv, alpaca, intraday, saveSettings, proactive, banking };
   const master = new MasterAgent(config, base);
   masterRef = master;

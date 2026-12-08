@@ -94,6 +94,7 @@ export class BankingData {
 
   isReconciled(approvalId: string): boolean { return Boolean(this.store.reconciled[approvalId]); }
   reconcile(approvalId: string, txId: string): void { this.store.reconciled[approvalId] = txId; this.save(); }
+  reconciledTx(approvalId: string): string | undefined { return this.store.reconciled[approvalId]; }
 }
 
 // ── Auswertungen ─────────────────────────────────────────────────────────
@@ -206,6 +207,12 @@ export function anomalies(history: BankTx[], fresh: BankTx[]): { tx: BankTx; rea
 export function findPayment(txs: BankTx[], p: { iban: string; amount_cents: number; since: string }): BankTx | null {
   const iban = p.iban.replace(/\s+/g, "").toUpperCase();
   return txs.find((t) => t.amount_cents === -p.amount_cents && t.date >= p.since.slice(0, 10) && (!t.iban || t.iban.toUpperCase() === iban)) ?? null;
+}
+
+/** Alle passenden Abbuchungen (gleicher Betrag, Empfänger-IBAN, ab Datum) – für Doppelzahlungen. */
+export function findPayments(txs: BankTx[], p: { iban: string; amount_cents: number; since: string }): BankTx[] {
+  const iban = p.iban.replace(/\s+/g, "").toUpperCase();
+  return txs.filter((t) => t.amount_cents === -p.amount_cents && t.date >= p.since.slice(0, 10) && (!t.iban || t.iban.toUpperCase() === iban));
 }
 
 /** Bankarbeitstage zwischen zwei Daten (ohne Wochenenden). */
