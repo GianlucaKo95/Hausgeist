@@ -481,7 +481,9 @@ export class FinTSProvider implements PaymentProvider {
             return await super.accounts();
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
-            if (!/9370|9075|9076|3076/.test(msg)) throw e;
+            // 9010 „Nachricht ungültig“: Bank (apoBank) will auch zur Kontenliste ein HKTAN
+            if (!/9370|9075|9076|3076|9010/.test(msg)) throw tagStep(e, "Kontenliste");
+            log.info(`Kontenliste: Bank verlangt HKTAN (${msg.match(/\[\d{4}\]/g)?.join(" ") ?? "?"}) – neuer Versuch mit HKTAN`);
             this.spaNeedsTan = true; // nochmal, diesmal mit HKTAN zur Kontenliste
           }
         }
@@ -492,7 +494,13 @@ export class FinTSProvider implements PaymentProvider {
         const dd = dialog as unknown as DialogInternals;
         const segments: unknown[] = [new fints.HKSPA({ segNo: 3 })];
         if (dd.hktanVersion >= 6) segments.push(tanFor(dd.hktanVersion >= 7 ? 7 : 6, "HKSPA", 4));
-        const response = await dd.send((this as unknown as { createRequest(d: unknown, s: unknown[]): unknown }).createRequest(dialog, segments)) as unknown as { findSegment(c: unknown): { accounts: Fints.SEPAAccount[] } | undefined };
+        let response: { findSegment(c: unknown): { accounts: Fints.SEPAAccount[] } | undefined };
+        try {
+          response = await dd.send((this as unknown as { createRequest(d: unknown, s: unknown[]): unknown }).createRequest(dialog, segments)) as unknown as typeof response;
+        } catch (e) {
+          if (e instanceof fints.TanRequiredError) throw e;
+          throw tagStep(e, "Kontenliste mit HKTAN");
+        }
         await dialog.end();
         const hispa = response.findSegment(fints.HISPA);
         if (!hispa) throw new Error("Die Bank hat keine Kontenliste geliefert.");
@@ -914,7 +922,9 @@ export class FinTSProvider implements PaymentProvider {
       const clean = iban.replace(/\s+/g, "").toUpperCase();
       const account = list.find((a) => a.iban.replace(/\s+/g, "").toUpperCase() === clean);
       if (!account) throw new Error(`Das Konto ${clean} ist in diesem Bankzugang nicht freigeschaltet.`);
-      const statements = await this.twice(client, () => client.statements(account, from, new Date()), opts.hooks, wait, "Umsätze");
+      const statements = await this.twice(client, async () => {
+        try { return await client.statements(account, from, new Date()); } catch (e) { if (e instanceof fints.TanRequiredError) throw e; throw tagStep(e, "Umsätze"); }
+      }, opts.hooks, wait, "Umsätze");
       // Saldo aus dem Kontoauszug (kostet keine zweite Freigabe); den eigenen Saldoabruf nur versuchen,
       // wenn keine Freigabe nötig ist – er liefert zusätzlich den verfügbaren Betrag.
       const last = [...statements].reverse().find((s) => s.closingBalance);
