@@ -624,7 +624,14 @@ export class FinTSProvider implements PaymentProvider {
               st.push(status);
               const r = await this.rawSend(dialog, st);
               if (!rc(r).includes("3956")) {
-                this.hgDiag += ` | Status ${rc(r).join(",")}`;
+                const codes = rc(r);
+                this.hgDiag += ` | Status ${codes.join(",")}`;
+                // Nur als ausgeführt werten, wenn die Bank es ausdrücklich bestätigt (0010/0020) – sonst lieber Fehler
+                // statt „bezahlt“ (Fr., 04.12.: als bezahlt markiert, aber nie gebucht)
+                if (!codes.some((c) => c === "0010" || c === "0020")) {
+                  const texts = r.segmentStrings.filter((sg) => sg[0]?.[0] === "HIRMS" || sg[0]?.[0] === "HIRMG").flatMap((sg) => sg.slice(1).map((d) => `${d[0]} ${d[2] ?? ""}`));
+                  throw new Error(`Bank hat die Ausführung nicht bestätigt (${texts.join("; ").slice(0, 400)}) – nicht als bezahlt gewertet.`);
+                }
                 const ack = r.segmentStrings.find((sg) => sg[0]?.[0] === "HICCS");
                 if (ack?.[1]?.[0]) submission.taskId = ack[1][0];
                 break;
