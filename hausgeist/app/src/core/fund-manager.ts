@@ -178,7 +178,7 @@ Antworte am Ende mit einer kurzen Zusammenfassung (höchstens 6 Zeilen) in Louis
       woche: `Heute ist ${day}, Sonntag: Wochenrückblick für ${"Gianluca"}. Werte die Woche aus: Depotentwicklung in $ und % (auch gegenüber dem S&P 500, z. B. SPY), alle Trades der Woche mit These und Ergebnis, was funktioniert hat und was nicht. Leite daraus Lehren ab (add_lesson) und überarbeite deine Strategie für die neue Woche (update_strategy), wenn die Woche es begründet. Handle nicht.
 Antworte am Ende mit dem Wochenbericht (höchstens 15 Zeilen) in Louis' Ton: Ergebnis der Woche, beste und schlechteste Entscheidung, was du gelernt hast, was du nächste Woche anders machst und wie das Depot aufgestellt ist.`,
     };
-    const out = await runMiniAgent(this.config, { system: this.system(), prompt: prompts[kind], tools: this.tools() as never, web: kind !== "mittag", maxTurns: kind === "mittag" ? 15 : kind === "woche" ? 50 : 40, label: `fonds-${kind}`, light: false });
+    const out = await runMiniAgent(this.config, { system: this.system(), prompt: prompts[kind], tools: this.tools() as never, web: kind === "morgen" || kind === "woche", maxTurns: kind === "morgen" ? 25 : kind === "woche" ? 35 : 12, label: `fonds-${kind}`, light: false });
     this.note(kind, out);
     log.info(`Fondsmanager ${kind}: ${out.slice(0, 200)}`);
     return out;

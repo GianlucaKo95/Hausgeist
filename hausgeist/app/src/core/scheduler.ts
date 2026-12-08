@@ -285,7 +285,7 @@ export class Routines {
       return;
     }
     if (["Sat", "Sun"].includes(wd)) return;
-    const slots: ["morgen" | "mittag" | "abend", string, string][] = [["morgen", "15:00", "15:40"], ["mittag", "18:30", "19:00"], ["abend", "22:20", "23:30"]];
+    const slots: ["morgen" | "mittag" | "abend", string, string][] = [["morgen", "15:00", "15:40"], ["abend", "22:20", "23:30"]];
     for (const [kind, from, to] of slots) {
       const key = `fund-${kind}`;
       if (time < from || time >= to || this.lastDaily[key] === date) continue;

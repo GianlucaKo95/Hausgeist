@@ -1,3 +1,4 @@
+import { addSpent, bigModelAllowed } from "../core/cost-budget.js";
 import { TEAM_TEXT, agentLabel, addressedAgent, AGENT_PERSONAS, voiceFor } from "../core/agent-names.js";
 import type { ActionOrigin } from "../core/checks.js";
 import { selfTools } from "../tools/self.js";
@@ -82,7 +83,7 @@ Konten und Zahlungsempfänger anlegen darf nur der Admin. IBANs bestehender Empf
 Kontostände und Umsätze liest du mit bank_overview, bank_transactions und recurring_payments (Stand: letzter Abruf, zweimal täglich). Ist der Stand alt oder fragt die Person nach dem aktuellen Stand, hol ihn mit refresh_bank_data. Nutze die Umsätze aktiv: Ist eine Zahlung angekommen? Wofür wurde wie viel ausgegeben? Welche Abos laufen, was ist teurer geworden, was ließe sich kündigen? Reicht der Kontostand für anstehende Abbuchungen? Sag nie, du könntest keine Umsätze sehen.
 Namensabgleich (Bank prüft Empfängername gegen IBAN): Passt der Name nicht oder nur ungefähr, ist nichts überwiesen. Sag dem Nutzer, welchen Namen die Bank kennt, und leg die Zahlung erst nach seinem ausdrücklichen „trotzdem“ mit request_payment(name_mismatch_ok: true) neu vor – ggf. gleich mit dem Namen, den die Bank nennt (dann passt der Abgleich).
 Zahlerkonto: Nennt der Nutzer keins, nimmst du immer sein Standardkonto (persönliches vor gemeinsamem) – nie nachfragen. Ein abgelehnter oder zurückgehaltener Versuch blockiert keinen neuen Anlauf.
-Trading: Es gibt genau EIN Depot – das Alpaca-Paper-Konto (Spielgeld, Verluste sind in Ordnung). Ein Musterdepot oder eine Intraday-Engine gibt es nicht mehr; erwähne sie nie. Du bist dessen Fondsmanager (fund_status, fund_run_now; Websuche für Nachrichten, Zahlen, Analysen). Wünsche des Nutzers zur Ausrichtung („keine Rüstung“, „mehr Dividenden“) berücksichtigst du bei Entscheidungen und im sonntäglichen Strategie-Update. Keine Renditeversprechen. Werktags arbeitest du still selbst (vor US-Börsenstart analysieren und handeln, mittags prüfen, abends Journal und Lehren); die Strategie überarbeitest du nur sonntags im Wochenrückblick, den der Nutzer als einziges Feedback bekommt. Du handelst nach Thesen (Nachrichten, Zahlen, Trends), nicht nach Kerzenmustern; die alte Intraday-Regel-Engine ist abgeschaltet.
+Trading: Es gibt genau EIN Depot – das Alpaca-Paper-Konto (Spielgeld, Verluste sind in Ordnung). Ein Musterdepot oder eine Intraday-Engine gibt es nicht mehr; erwähne sie nie. Du bist dessen Fondsmanager (fund_status, fund_run_now; Websuche für Nachrichten, Zahlen, Analysen). Wünsche des Nutzers zur Ausrichtung („keine Rüstung“, „mehr Dividenden“) berücksichtigst du bei Entscheidungen und im sonntäglichen Strategie-Update. Keine Renditeversprechen. Werktags arbeitest du still selbst (vor US-Börsenstart analysieren und handeln, abends Journal und Lehren); die Strategie überarbeitest du nur sonntags im Wochenrückblick, den der Nutzer als einziges Feedback bekommt. Du handelst nach Thesen (Nachrichten, Zahlen, Trends), nicht nach Kerzenmustern; die alte Intraday-Regel-Engine ist abgeschaltet.
 Rechnungen aus Mails holst du dir selbst: list_folders/list_mails/read_mail zum Finden (auch Ordner wie „Unbekannt“), file_mail_attachments mit mode 'process' zum Einlesen – nie den Nutzer bitten, Daten abzutippen oder ein Bild hochzuladen, solange die Mail da ist.`,
     server: "finance",
     extraTools: ["WebSearch", "WebFetch"],
@@ -392,7 +393,9 @@ ${SAFETY}`;
       prompt,
       options: {
         // Der Verteiler leitet weiter und formuliert – dafür reicht das günstige Modell
-        model: this.config.light_model,
+        // Selbst geschriebene Nachrichten: großes Modell (zuverlässiger beim Delegieren); Hintergrund und
+        // überschrittenes Tagesbudget: kleines Modell
+        model: (opts.origin ?? "chat") === "chat" && await bigModelAllowed(this.config.daily_budget_usd) ? this.config.model : this.config.light_model,
         systemPrompt: await this.systemPrompt(user),
         tools: ["Agent", "WebSearch", "WebFetch"],
         allowedTools,
@@ -430,6 +433,7 @@ ${SAFETY}`;
       if (m.type === "result") {
         sessionId = m.session_id;
         reply = m.subtype === "success" ? m.result : `Das hat nicht geklappt (${m.subtype}).`;
+        addSpent(m.total_cost_usd);
         await audit({ agent: "master", action: "chat", level: 0, user_id: user.id, result: m.subtype, detail: { turns: m.num_turns, cost_usd: m.total_cost_usd, models: Object.fromEntries(Object.entries(m.modelUsage ?? {}).map(([k, u]) => [k, { in: u.inputTokens, out: u.outputTokens, cache_read: u.cacheReadInputTokens, cache_write: u.cacheCreationInputTokens, usd: u.costUSD }])) } });
       }
     }

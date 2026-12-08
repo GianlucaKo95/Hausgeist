@@ -99,6 +99,8 @@ export const Options = z.object({
   memory_model: z.string().default("claude-haiku-5-5"),
   /** Günstiges Modell für den Verteiler (Master), einfache Agenten und Routinen. */
   light_model: z.string().default("claude-haiku-5-5"),
+  /** Tagesbudget in US-$: darüber läuft alles auf dem kleinen Modell */
+  daily_budget_usd: z.number().min(0).default(1),
   /** Uhrzeit für das abendliche Wrap-up (was die Agenten erledigt haben) */
   wrap_up_time: z.string().regex(/^\d{2}:\d{2}$/).default("19:30"),
   supabase_url: z.string().url(),
