@@ -1,6 +1,8 @@
 import { FundManager, resetTradingMemoryOnce } from "./core/fund-manager.js";
 import { topicRouter } from "./core/topic-router.js";
 import { Parcels } from "./core/parcels.js";
+import { LifeKnowledge } from "./core/life-knowledge.js";
+import { startLifeWatch } from "./core/life-watch.js";
 import { MailWorker } from "./core/mail-worker.js";
 import { PushDigest, DIGEST_TITLES } from "./core/push-digest.js";
 import { syncAvatars } from "./core/avatar-hosting.js";
@@ -143,6 +145,8 @@ async function main() {
   const executor = new Executor(payments, ha, documents);
   const finance = new FinanceAgent(ha, executor);
   const intake = new IntakeAgent(config, ha, documents, finance, actions);
+  const life = new LifeKnowledge(config.dataDir);
+  intake.life = life;
   // Jede neue Mail sofort prüfen (Harvey + Team); Pakete verfolgen
   const parcels = new Parcels(config);
   let masterRef: MasterAgent | undefined;
@@ -185,9 +189,10 @@ async function main() {
   let settingsRef: SettingsStore | undefined;
   const saveSettings = async (patch: Record<string, unknown>) => { await settingsRef?.update(patch); };
   const banking = new BankSync(config, fints);
-  const base = { fund, parcels, config, ha, calendar, paperless, actions, finance, intake, shopping, fritz, pc, positions, tv, alpaca, intraday, saveSettings, proactive, banking };
+  const base = { life, fund, parcels, config, ha, calendar, paperless, actions, finance, intake, shopping, fritz, pc, positions, tv, alpaca, intraday, saveSettings, proactive, banking };
   const master = new MasterAgent(config, base);
   masterRef = master;
+  startLifeWatch(life, ha, () => masterRef);
   const routines = new Routines(config, ha, base, fints);
   routines.intraday = intraday;
   // Fehler der Intraday-Engine sofort melden statt still weiterzulaufen

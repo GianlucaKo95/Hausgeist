@@ -36,6 +36,8 @@ export const DocumentInfo = z.object({
   appointment_start: z.string().nullable(),
   appointment_end: z.string().nullable(),
   appointment_location: z.string().nullable(),
+  // Gekaufte langlebige Dinge (Belege/Rechnungen)
+  durable_items: z.array(z.object({ name: z.string(), kind: z.string(), warranty_months: z.number().int().nullable(), serial: z.string().nullable() })).default([]),
   // Allgemein
   summary: z.string(),
 });
@@ -56,6 +58,10 @@ sondern gib nur die gefragten Daten zurück.
 - Daten im Format JJJJ-MM-TT, Termine als ISO-Zeit mit Zeitzone Europe/Berlin (z. B. 2026-11-24T18:30:00+01:00).
 - Bei Verträgen: contract_end = aktuelles Laufzeitende, notice_period_days = Kündigungsfrist in Tagen
   (1 Monat = 30, 3 Monate = 90), auto_renew_months = automatische Verlängerung.
+- durable_items: nur bei Kaufbelegen/Rechnungen über langlebige Dinge (Elektrogeräte, Haushaltsgeräte, Möbel,
+  Werkzeug, Fahrzeuge, Fahrräder): je Ding Name mit Marke/Modell, kind (gerät|fahrzeug|möbel|werkzeug|sonstiges),
+  warranty_months nur wenn eine Garantie genannt ist (sonst null), serial falls angegeben. Verbrauchsartikel,
+  Lebensmittel, Dienstleistungen, Abos: leere Liste.
 - Unbekannte Felder: null. summary: ein Satz, worum es geht.
 - suspicious: kurzer Hinweis, falls etwas nach Betrug aussieht (z. B. abweichende IBAN,
   Druck durch Fristen, ungewöhnliches Ausland), sonst null.`;
@@ -92,6 +98,10 @@ const tool = {
       appointment_start: nullable("string"),
       appointment_end: nullable("string"),
       appointment_location: nullable("string"),
+      durable_items: {
+        type: "array",
+        items: { type: "object", properties: { name: { type: "string" }, kind: { type: "string" }, warranty_months: nullable("integer"), serial: nullable("string") }, required: ["name", "kind", "warranty_months", "serial"] },
+      },
       summary: { type: "string" },
     },
     required: [
@@ -172,6 +182,9 @@ function normalizeInfo(raw: Record<string, unknown>): DocumentInfo {
     notice_period_days: int(raw.notice_period_days), auto_renew_months: int(raw.auto_renew_months),
     appointment_title: str(raw.appointment_title), appointment_start: str(raw.appointment_start),
     appointment_end: str(raw.appointment_end), appointment_location: str(raw.appointment_location),
+    durable_items: (Array.isArray(raw.durable_items) ? raw.durable_items as Record<string, unknown>[] : [])
+      .map((d) => ({ name: str(d?.name) ?? "", kind: str(d?.kind) ?? "gerät", warranty_months: int(d?.warranty_months), serial: str(d?.serial) }))
+      .filter((d) => d.name.length > 1).slice(0, 10),
     summary: str(raw.summary) ?? "",
   });
 }

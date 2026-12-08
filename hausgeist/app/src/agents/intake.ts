@@ -12,6 +12,8 @@ import type { IncomingMail } from "./communication.js";
 import type { DocumentAgent } from "./document.js";
 import type { FinanceAgent } from "./finance.js";
 import { logger } from "../core/log.js";
+import { isoDay } from "../core/time.js";
+import { warrantyEnd, type LifeKnowledge } from "../core/life-knowledge.js";
 
 const log = logger("intake");
 
@@ -35,6 +37,9 @@ export interface IntakeSource {
  */
 export class IntakeAgent {
   private readonly llm: Anthropic;
+
+  /** Lebenswissen – gekaufte Geräte landen dort mit Gewährleistung. */
+  life?: LifeKnowledge;
 
   constructor(
     private readonly config: Config,
@@ -90,6 +95,7 @@ export class IntakeAgent {
     this.documents.keep(sha, src.data, src.mime);
     await audit({ agent: "intake", action: "classify", level: 0, result: info.document_type, detail: { file: src.filename, issuer: info.issuer, source: src.source } });
 
+    const things = this.rememberPurchases(info, src);
     switch (info.document_type) {
       case "invoice":
         if (info.needs_payment) {
@@ -100,10 +106,10 @@ export class IntakeAgent {
             recipient_name: info.recipient_name, category: info.category, suspicious: info.suspicious,
             requestedBy: src.source === "app" ? src.owner ?? null : null,
           });
-          return `Rechnung von ${info.issuer} erkannt. ${r.message}`;
+          return `Rechnung von ${info.issuer} erkannt. ${r.message}${things}`;
         }
         await this.file(sha, src, info, ["Rechnung", "keine Überweisung", info.category ?? ""]);
-        return `Rechnung von ${info.issuer} über ${formatEuro(info.amount_cents)} – keine Überweisung nötig (z. B. Lastschrift). Abgelegt.`;
+        return `Rechnung von ${info.issuer} über ${formatEuro(info.amount_cents)} – keine Überweisung nötig (z. B. Lastschrift). Abgelegt.${things}`;
 
       case "contract":
         return this.handleContract(sha, src, info);
@@ -114,8 +120,26 @@ export class IntakeAgent {
 
       default:
         await this.file(sha, src, info, ["Posteingang"]);
-        return `Abgelegt: ${info.summary}`;
+        return `Abgelegt: ${info.summary}${things}`;
     }
+  }
+
+  /** Gekaufte Geräte & Co. samt Gewährleistung ins Lebenswissen übernehmen. */
+  private rememberPurchases(info: DocumentInfo, src: IntakeSource): string {
+    if (!this.life || !info.durable_items?.length) return "";
+    const bought = info.invoice_date ?? isoDay(new Date());
+    const names: string[] = [];
+    for (const d of info.durable_items) {
+      const kind = ["gerät", "fahrzeug", "möbel", "werkzeug", "sonstiges"].includes(d.kind) ? d.kind : "gerät";
+      this.life.upsertAsset({
+        name: d.name, kind, bought, shop: info.issuer, serial: d.serial,
+        price_cents: info.durable_items.length === 1 && info.amount_cents ? info.amount_cents : undefined,
+        warranty_until: warrantyEnd(bought, d.warranty_months ?? 24),
+        source: `Beleg ${info.issuer} ${bought}`,
+      });
+      names.push(d.name);
+    }
+    return ` Als Gerät gemerkt (mit Gewährleistung): ${names.join(", ")}.`;
   }
 
   private async file(sha: string, src: IntakeSource, info: DocumentInfo, tags: string[]): Promise<void> {

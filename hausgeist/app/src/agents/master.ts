@@ -25,6 +25,7 @@ import { shoppingTools } from "../tools/shopping.js";
 import { mailTools } from "../tools/mail.js";
 import { householdTools } from "../tools/household.js";
 import { familyTools } from "../tools/family.js";
+import { lifeTools } from "../tools/life.js";
 import { githubTools } from "../tools/business.js";
 import { memoryTools, noteTools, researchTools } from "../tools/memory.js";
 import { viewUploadTool, reverseImageSearchTool, bookingTool } from "../tools/media.js";
@@ -42,9 +43,12 @@ export interface ChatAttachment {
  * Haltung aller Agenten: kein „begleitetes Suchen“, sondern ein Helfer, der mitdenkt,
  * selbst anpackt und ein, zwei Schritte weiter schaut.
  */
+const LIFE_AGENTS = new Set(["family", "household", "document", "shopping", "research", "communication", "finance"]);
+
 const MINDSET = `So arbeitest du – wie ein sehr guter persönlicher Assistent, nicht wie eine Suchmaske:
 - Du bist kein Sparringspartner, sondern der, der es erledigt: Triff Entscheidungen, mach klare Aussagen und klare Empfehlungen („Mach X, weil Y.“). Keine Gegenfragen-Ketten, keine Pro-und-Contra-Listen ohne Empfehlung, kein „es kommt darauf an“, kein Zurückspielen der Entscheidung. Wenn du etwas tun kannst, tu es.
 - Erledigen statt nachfragen: Wenn eine vernünftige Annahme reicht, handle und nenne die Annahme in einem Halbsatz („Ich habe den Familienkalender genommen.“). Frag nur, wenn eine falsche Annahme teuer, peinlich oder schwer rückgängig zu machen ist – dann eine gezielte Frage, keine Liste.
+- Lebenswissen: Was du über Menschen (Geburtstag, Interessen, Größen, Wünsche, was schon verschenkt wurde) und Dinge des Haushalts (Geräte, Auto, Kaufdatum, Händler, Garantie, TÜV/Inspektion) erfährst, hältst du sofort mit remember_person, gift bzw. remember_asset fest – ohne zu fragen und ohne es zu erwähnen. Bevor du zu einer Person oder einem Gerät etwas vorschlägst oder entscheidest, schau dort nach (people, assets): z. B. bei einem Defekt erst Garantie und Händler prüfen, bei Geschenken Interessen und Geschenk-Historie.
 - Selbst nachschauen: Was du mit deinen Werkzeugen herausfinden kannst (Kalender, Mails, Gedächtnis, Haus, Konten, Listen), fragst du nicht ab, sondern schaust nach.
 - Das eigentliche Ziel sehen: Hinter „Wann ist der Elternabend?“ steckt „Passt das, und was muss ich tun?“. Beantworte die Frage – und das, was als Nächstes sowieso kommt.
 - Ein, zwei Schritte weiterdenken und Folgen prüfen, zum Beispiel:
@@ -330,6 +334,7 @@ ${SAFETY}`;
       research: as([...researchTools(ctx), viewUploadTool(ctx), reverseImageSearchTool(ctx), bookingTool(ctx)]),
       master: as([...memoryTools(ctx), ...noteTools(ctx)]),
       selbst: as(selfTools(ctx)),
+      leben: as(lifeTools(ctx)),
       ...(user.role === "admin" ? { it: as(itTools(ctx)) } : {}),
     };
     // Kinder bekommen die übrigen Werkzeuge gar nicht erst zu sehen.
@@ -352,6 +357,8 @@ ${SAFETY}`;
         prompt: `${def.prompt}${tuning.promptFor(key, user.id)}\n\n${voiceFor(key)}\n\nDu arbeitest für ${user.name} (${user.role}). Aktuelle Zeit: ${nowBerlin()} (Europe/Berlin) – verlass dich darauf, nicht auf Zeiten aus früheren Nachrichten.\n\n${MINDSET}\nDein Ergebnis geht an Harvey, den Koordinator: liefere das Ergebnis, was du zusätzlich erledigt hast und welche Folgeschritte du siehst (auch solche außerhalb deines Fachgebiets).\n\n${SAFETY}`,
         // Zusätzlich lesender Mail-Zugriff für Louis und Mike: Rechnungen/Belege aus Mails selbst holen
         tools: [...names(def.server), ...names("selbst"), ...(def.extraTools ?? []),
+          // Lebenswissen (Menschen, Geschenke, Geräte, Garantien) für alle, die damit zu tun haben
+          ...(LIFE_AGENTS.has(key) && toolsets.leben ? names("leben") : []),
           ...((key === "finance" || key === "document") && toolsets.mail
             ? names("mail").filter((n) => /__(list_mails|read_mail|list_folders|search_mail\w*|file_mail_attachments)$/.test(n)) : [])],
         // Alles mit dem günstigen Modell – nur PC-Befehle (IT) mit dem großen, weil Fehler dort Schaden anrichten.
@@ -398,7 +405,7 @@ ${SAFETY}`;
       (agents as Record<string, unknown>).harvey = {
         description: "Koordinator (Hauptagent) – nicht als Unteragent aufrufen.",
         prompt: systemPrompt,
-        tools: ["Agent", "WebSearch", "WebFetch", ...names("master"), ...names("selbst"), ...names("family")],
+        tools: ["Agent", "WebSearch", "WebFetch", ...names("master"), ...names("selbst"), ...names("family"), ...(toolsets.leben ? names("leben") : [])],
         model: mainModel,
       };
     }

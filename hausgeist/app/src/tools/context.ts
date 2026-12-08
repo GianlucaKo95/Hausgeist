@@ -1,5 +1,6 @@
 import type { FundManager } from "../core/fund-manager.js";
 import type { Parcels } from "../core/parcels.js";
+import type { LifeKnowledge } from "../core/life-knowledge.js";
 import type { ActionOrigin } from "../core/checks.js";
 import type { BankSync } from "../core/banking-sync.js";
 import type { ProactiveHub } from "../core/proactive.js";
@@ -43,6 +44,8 @@ export interface ToolContext {
   fund?: FundManager;
   /** Sendungsverfolgung (DHL). */
   parcels?: Parcels;
+  /** Lebenswissen: Menschen, Geschenke, Geräte, Garantien, Fristen. */
+  life?: LifeKnowledge;
   /** Kontostände und Umsätze (nur lesend). */
   banking?: BankSync;
   /** Woher der Auftrag kommt: Chat/Wecker (Person selbst) oder Hintergrund-Routine – entscheidet über den Autopilot. */
