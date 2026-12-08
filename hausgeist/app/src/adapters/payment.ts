@@ -365,6 +365,9 @@ export function fixDecoupledTiming(methods: TanMethodLike[]): void {
   }
 }
 
+/** Je BLZ: Synchronisierung braucht HKTAN in dieser Version (0 = ohne). */
+const SYNC_VARIANT = new Map<string, number>();
+
 /** App-Freigabe vor allen anderen Verfahren, damit niemand eine TAN abtippen muss. */
 /**
  * Ist die TAN-Anforderung eine App-Freigabe? Die Bibliothek erkennt das nur an 3955/3956/3076.
@@ -710,10 +713,39 @@ export class FinTSProvider implements PaymentProvider {
         const d = super.createDialog(cfg);
         const dd = d as unknown as DialogInternals;
         const origSync = dd.sync.bind(d);
+        const origSend = dd.send.bind(d);
         dd.sync = async () => {
           let r: unknown;
-          try { r = await origSync(); }
-          catch (e) { throw tagStep(e, "Synchronisierung"); }
+          // Manche Banken (apoBank) verlangen schon in der Synchronisierung ein HKTAN (Prozess 4 zu HKIDN) –
+          // ohne lehnen sie mit 9010 „Nachrichtenaufbau fehlerhaft“ ab. Was klappt, wird je Bank gemerkt.
+          const variants = SYNC_VARIANT.has(blz) ? [SYNC_VARIANT.get(blz)!] : [0, 6, 7];
+          let lastErr: unknown;
+          for (const v of variants) {
+            dd.send = v ? async (raw: unknown) => {
+              const req = raw as { segments: { type?: string }[] };
+              if (req.segments.some((sg) => sg.type === "HKSYN") && !req.segments.some((sg) => sg.type === "HKTAN")) {
+                req.segments.push(new fints.HKTAN({ segNo: req.segments.length + 3, version: v, process: "4", segmentReference: "HKIDN" }) as unknown as { type?: string });
+              }
+              return origSend(req);
+            } : origSend;
+            try {
+              r = await origSync();
+              lastErr = undefined;
+              if (v || SYNC_VARIANT.has(blz)) SYNC_VARIANT.set(blz, v);
+              if (v) log.info(`Synchronisierung ${blz}: klappt mit HKTAN v${v}`);
+              break;
+            } catch (e) {
+              lastErr = e;
+              const msg = e instanceof Error ? e.message : String(e);
+              log.warn(`Synchronisierung ${blz}${v ? ` mit HKTAN v${v}` : ""}: ${msg.slice(0, 200)}`);
+              if (!/9010|9050|9370|9800/.test(msg) || SYNC_VARIANT.has(blz)) break;
+              (d as unknown as { dialogId: string; msgNo: number }).dialogId = "0";
+              (d as unknown as { msgNo: number }).msgNo = 1;
+            } finally {
+              dd.send = origSend;
+            }
+          }
+          if (lastErr) { SYNC_VARIANT.delete(blz); throw tagStep(lastErr, "Synchronisierung"); }
           // „999“ (Einschritt ohne TAN) neben echten Verfahren: Die Bibliothek signiert dann ALLES mit 999 –
           // Banken wie die apoBank lehnen das ab (9370 „Anzahl Signaturen unzureichend“). Also weglassen.
           const real = (d.tanMethods as TanMethodLike[]).filter((m) => m.securityFunction !== "999");
