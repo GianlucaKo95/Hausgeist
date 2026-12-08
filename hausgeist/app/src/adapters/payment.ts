@@ -373,6 +373,45 @@ export function fixDecoupledTiming(methods: TanMethodLike[]): void {
   }
 }
 
+/**
+ * Mitschnitt der letzten FinTS-Nachrichten (gekürzt, PIN/TAN entfernt, Kennung nur als Muster),
+ * damit eine abgelehnte Nachricht Zeichen für Zeichen mit der Spezifikation verglichen werden kann.
+ */
+const WIRE: string[] = [];
+export function fintsWire(): string[] { return WIRE.splice(0); }
+function maskWire(text: string, secrets: { pin?: string; name?: string }): string {
+  let t = text;
+  if (secrets.pin) t = t.split(secrets.pin).join("<PIN>");
+  if (secrets.name) t = t.split(secrets.name).join(`<KENNUNG:${secrets.name.replace(/[A-Za-zÄÖÜäöüß]/g, "a").replace(/\d/g, "9")}>`);
+  // TAN im HNSHA (PIN:TAN) sicherheitshalber ebenfalls
+  return t.replace(/(HNSHA:\d+:\d+\+\d+\+\+<PIN>:)[^']*/g, "$1<TAN>");
+}
+{
+  const HC = (fints as unknown as { HttpConnection: { prototype: { send(req: unknown): Promise<unknown> } } }).HttpConnection;
+  const orig = HC.prototype.send;
+  HC.prototype.send = async function (this: unknown, req: unknown) {
+    const r = req as { pin?: string; name?: string; segments?: { type?: string }[] };
+    let out = "";
+    try {
+      out = maskWire(String(req), { pin: r.pin, name: r.name });
+      // verschlüsselten Rahmen weglassen, Inhalt (HNVSD) zeigen
+      out = out.replace(/HNVSD:999:1\+@\d+@/, "HNVSD[").slice(0, 1400);
+    } catch { out = `(${(r.segments ?? []).map((s) => s.type).join(",")})`; }
+    try {
+      const res = await orig.call(this, req) as { segmentStrings?: string[][][] };
+      const codes = (res.segmentStrings ?? []).filter((sg) => /^HIRM[GS]$/.test(sg[0]?.[0] ?? ""))
+        .map((sg) => `${sg[0].join(":")} ${sg.slice(1).map((x) => x.slice(0, 2).join(" ")).join(" | ")}`).join(" // ");
+      WIRE.push(`→ ${out}\n← ${codes.slice(0, 700)}`);
+      if (WIRE.length > 8) WIRE.shift();
+      return res;
+    } catch (e) {
+      WIRE.push(`→ ${out}\n← Fehler: ${(e instanceof Error ? e.message : String(e)).slice(0, 400)}`);
+      if (WIRE.length > 8) WIRE.shift();
+      throw e;
+    }
+  };
+}
+
 /** Banken, die im HKTAN die Bezeichnung des TAN-Mediums verlangen (sonst 9010 „Nachricht ungültig“). */
 const NEEDS_MEDIUM = new Set<string>();
 

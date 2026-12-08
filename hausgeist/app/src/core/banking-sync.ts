@@ -5,7 +5,7 @@ import type { Config } from "./config.js";
 import { audit, db, listUsers } from "./db.js";
 import type { AppUser } from "./checks.js";
 import { formatEuro } from "./checks.js";
-import { NeedsApprovalError, fintsTrail, type FinTSProvider, type TransferHooks, type BankTx } from "../adapters/payment.js";
+import { NeedsApprovalError, fintsTrail, fintsWire, type FinTSProvider, type TransferHooks, type BankTx } from "../adapters/payment.js";
 import { BankingData, anomalies, findRecurring, priceIncrease, findPayment, businessDaysBetween, type Recurring, type AccountSnapshot } from "./banking-data.js";
 import { bankInfo } from "./banks.js";
 import { logger } from "./log.js";
@@ -55,7 +55,7 @@ export class BankSync {
   async syncOne(acc: AccountRow, opts: { wait?: boolean; hooks?: TransferHooks } = {}): Promise<{ fresh: BankTx[]; snapshot: AccountSnapshot }> {
     if (!this.config.bank_logins[acc.bank]) throw new Error(`Für ${acc.label} ist kein Bankzugang hinterlegt.`);
     try {
-      fintsTrail();
+      fintsTrail(); fintsWire();
       const d = await this.fints.accountData(acc.bank, acc.iban, this.data.fetchFrom(acc.id), opts);
       const fresh = this.data.update(acc, d);
       log.info(`${acc.label}: ${d.transactions.length} Buchungen gelesen, ${fresh.length} neu`);
@@ -65,7 +65,7 @@ export class BankSync {
       this.data.markProblem(acc, e instanceof NeedsApprovalError ? "freigabe" : "fehler", msg);
       // Echte Fehler und Abrufe, bei denen auf die Freigabe gewartet wurde, für die Diagnose festhalten
       if (!(e instanceof NeedsApprovalError) || opts.wait) {
-        await audit({ agent: "bank", action: "sync_error", level: 0, result: `${acc.label}: ${msg}`.slice(0, 500), detail: { bank: acc.bank, wait: Boolean(opts.wait), trail: fintsTrail() } }).catch(() => undefined);
+        await audit({ agent: "bank", action: "sync_error", level: 0, result: `${acc.label}: ${msg}`.slice(0, 500), detail: { bank: acc.bank, wait: Boolean(opts.wait), trail: fintsTrail(), wire: fintsWire() } }).catch(() => undefined);
       }
       throw e;
     }
