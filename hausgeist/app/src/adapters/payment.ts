@@ -361,9 +361,18 @@ type TanMethodLike = {
  * dadurch war die Wartezeit nach wenigen Millisekunden „abgelaufen“. Hier in Millisekunden umrechnen und
  * so viele Abfragen erlauben, dass mindestens 5 Minuten Zeit zum Freigeben bleiben.
  */
+/**
+ * Ist das ein Decoupled-Verfahren (Freigabe in der Banking-App)? Seit HITANS v7 richtig gelesen wird, tragen
+ * ALLE Verfahren die Decoupled-Felder – bei mobileTAN/Cronto aber mit 0 bzw. leer. Entscheidend ist ein Wert > 0
+ * oder die Kennung „Decoupled“.
+ */
+export function isDecoupled(m: TanMethodLike & { techId?: string; zkaId?: string }): boolean {
+  return Number(m.decoupledMaxStatusRequests) > 0 || /decoupled/i.test(`${m.techId ?? ""} ${m.zkaId ?? ""}`);
+}
+
 export function fixDecoupledTiming(methods: TanMethodLike[]): void {
   for (const m of methods) {
-    if (m.decoupledMaxStatusRequests === undefined && m.decoupledWaitBetweenStatusRequests === undefined) continue;
+    if (!isDecoupled(m)) continue;
     const first = m.decoupledWaitBeforeFirstStatusRequest ?? 5;
     const between = m.decoupledWaitBetweenStatusRequests ?? 3;
     m.decoupledWaitBeforeFirstStatusRequest = Math.max(first < 1000 ? first * 1000 : first, 3000);
@@ -371,6 +380,33 @@ export function fixDecoupledTiming(methods: TanMethodLike[]): void {
     const needed = Math.ceil(5 * 60_000 / m.decoupledWaitBetweenStatusRequests);
     m.decoupledMaxStatusRequests = Math.max(m.decoupledMaxStatusRequests ?? needed, needed);
   }
+}
+
+/**
+ * Die Bibliothek setzt Dialog-ID, Kundensystem-ID und Auftragsreferenz UNMASKIERT in die Nachricht.
+ * Diese IDs vergibt die Bank zufällig; enthalten sie eines der FinTS-Trennzeichen + : ' ? @,
+ * zerfällt die Nachricht (Bank: 9010 „Nachricht ungültig“). Bei der apoBank passiert das bei jeder
+ * zweiten, dritten Dialog-ID – daher das scheinbar zufällige Scheitern. Laut FinTS-Formals (Syntax,
+ * Freigabezeichen „?“) müssen sie maskiert werden. Hier für alle betroffenen Segmente nachgerüstet.
+ */
+{
+  const esc = (v: unknown) => (typeof v === "string" ? (fints as unknown as { escapeFinTS(s: string): string }).escapeFinTS(v) : v);
+  const patch = (cls: string, fields: string[]) => {
+    const C = (fints as unknown as Record<string, { prototype: Record<string, unknown> & { serialize(): unknown } }>)[cls];
+    if (!C) return;
+    const orig = C.prototype.serialize;
+    C.prototype.serialize = function (this: Record<string, unknown>) {
+      const saved = fields.map((f) => this[f]);
+      fields.forEach((f) => { this[f] = esc(this[f]); });
+      try { return orig.call(this); } finally { fields.forEach((f, i) => { this[f] = saved[i]; }); }
+    };
+  };
+  patch("HNHBK", ["dialogId"]);
+  patch("HKEND", ["dialogId"]);
+  patch("HKIDN", ["systemId"]);
+  patch("HNVSK", ["systemId"]);
+  patch("HNSHK", ["systemId"]);
+  patch("HKTAN", ["aref", "medium"]);
 }
 
 /**
@@ -412,17 +448,6 @@ function maskWire(text: string, secrets: { pin?: string; name?: string }): strin
   };
 }
 
-/** Banken, die im HKTAN die Bezeichnung des TAN-Mediums verlangen (sonst 9010 „Nachricht ungültig“). */
-const NEEDS_MEDIUM = new Set<string>();
-
-/** Ergebnis der letzten erfolgreichen Synchronisierung je Bank und Zugang (Kundensystem-ID + Bankparameter). */
-const SYNC_CACHE = new Map<string, Record<string, unknown>>();
-/** Banken, die wiederholte Synchronisierungen ablehnen – dort die gemerkte verwenden. */
-const REUSE_SYNC = new Set<string>();
-const SYNC_FIELDS = ["systemId", "supportsBalance", "hisalsVersion", "supportsTransactions", "hikazsVersion", "supportsStandingOrders",
-  "hicdbVersion", "hkdseVersion", "supportsDirectDebit", "hkccsVersion", "supportsCreditTransfer", "hiwpdsVersion", "hktanVersion",
-  "tanMethods", "painFormats", "hikazsMinSignatures", "hisalsMinSignatures", "hgVop"];
-
 /** App-Freigabe vor allen anderen Verfahren, damit niemand eine TAN abtippen muss. */
 /**
  * Ist die TAN-Anforderung eine App-Freigabe? Die Bibliothek erkennt das nur an 3955/3956/3076.
@@ -433,8 +458,8 @@ function markDecoupled(e: Fints.TanRequiredError, force = false): boolean {
   if (e.isDecoupledTan()) return true;
   const methods = ((e.dialog as unknown as { tanMethods?: TanMethodLike[] } | undefined)?.tanMethods ?? []);
   const m = methods[0];
-  const looksDecoupled = Boolean(m && (m.decoupledMaxStatusRequests !== undefined || /push|app|bestsign|decoupled|secure ?go|freigabe/i.test(m.name ?? "")));
-  log.info(`TAN verlangt (${(e as unknown as { returnCode?: string }).returnCode ?? "?"}), Verfahren: ${methods.map((x) => `${x.securityFunction}/${x.name ?? "?"}${x.decoupledMaxStatusRequests !== undefined ? "/app" : ""}`).join(", ") || "unbekannt"} – ${looksDecoupled || force ? "warte auf App-Freigabe" : "keine App-Freigabe"}`);
+  const looksDecoupled = Boolean(m && (isDecoupled(m) || /push|app|bestsign|decoupled|secure ?go|freigabe/i.test(m.name ?? "")));
+  log.info(`TAN verlangt (${(e as unknown as { returnCode?: string }).returnCode ?? "?"}), Verfahren: ${methods.map((x) => `${x.securityFunction}/${x.name ?? "?"}${isDecoupled(x) ? "/app" : ""}`).join(", ") || "unbekannt"} – ${looksDecoupled || force ? "warte auf App-Freigabe" : "keine App-Freigabe"}`);
   // Eine TAN zum Abtippen kann der Hausgeist nie liefern – wenn ausdrücklich gewartet werden soll, also immer
   // die App-Freigabe abwarten (schlimmstenfalls läuft die Abfrage ins Leere und meldet das).
   if (looksDecoupled || force) (e as unknown as { decoupledTanState: string }).decoupledTanState = fints.DecoupledTanState.INITIATED;
@@ -443,7 +468,7 @@ function markDecoupled(e: Fints.TanRequiredError, force = false): boolean {
 
 export function preferDecoupled<T extends TanMethodLike>(methods: T[]): T[] {
   const score = (m: T) =>
-    m.decoupledMaxStatusRequests !== undefined ? 0 : /push|app|bestsign|decoupled|secure ?go/i.test(m.name ?? "") ? 1 : 2;
+    isDecoupled(m) ? 0 : /push|app|bestsign|decoupled|secure ?go/i.test(m.name ?? "") ? 1 : 2;
   return methods.sort((a, b) => score(a) - score(b));
 }
 
@@ -518,13 +543,11 @@ export class FinTSProvider implements PaymentProvider {
             return await super.accounts();
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
-            // 9010 „Nachricht ungültig“: Bank (apoBank) will auch zur Kontenliste ein HKTAN
-            if (!/9370|9075|9076|3076|9010/.test(msg) || /99[34]\d|9340/.test(msg)) throw tagStep(e, "Kontenliste");
+            if (!/9370|9075|9076|3076/.test(msg)) throw tagStep(e, "Kontenliste");
             log.info(`Kontenliste: Bank verlangt HKTAN (${msg.match(/\[\d{4}\]/g)?.join(" ") ?? "?"}) – neuer Versuch mit HKTAN`);
             this.spaNeedsTan = true; // nochmal, diesmal mit HKTAN zur Kontenliste
           }
         }
-        if (NEEDS_MEDIUM.has(blz) && !this.knownMedium()) await this.medium().catch(() => undefined);
         if (existing) return super.accounts(existing);
         const dialog = this.createDialog();
         await dialog.sync();
@@ -537,15 +560,7 @@ export class FinTSProvider implements PaymentProvider {
           response = await dd.send((this as unknown as { createRequest(d: unknown, s: unknown[]): unknown }).createRequest(dialog, segments)) as unknown as typeof response;
         } catch (e) {
           if (e instanceof fints.TanRequiredError) throw e;
-          const msg = e instanceof Error ? e.message : String(e);
-          if (/9010/.test(msg) && !NEEDS_MEDIUM.has(blz)) {
-            // Vermutlich fehlt die Gerätebezeichnung im HKTAN – ab jetzt mitschicken und neu versuchen
-            NEEDS_MEDIUM.add(blz);
-            await dialog.end().catch(() => undefined);
-            log.info(`Kontenliste mit HKTAN: 9010 – Bank verlangt wohl die TAN-Medium-Bezeichnung, neuer Versuch`);
-            return this.accounts();
-          }
-          throw tagStep(e, `Kontenliste mit HKTAN${NEEDS_MEDIUM.has(blz) ? ` (TAN-Medium ${this.knownMedium() ? `„${this.knownMedium()}“` : "unbekannt"}; ${this.hgMediumNote})` : ""}`);
+          throw tagStep(e, "Kontenliste mit HKTAN");
         }
         await dialog.end();
         const hispa = response.findSegment(fints.HISPA);
@@ -560,9 +575,6 @@ export class FinTSProvider implements PaymentProvider {
       /** TAN-Medium aus den Einstellungen des Bankzugangs (hat Vorrang) */
       hgTanMedium?: string;
       hgMediumNote = "";
-
-      /** Schon bekannte Gerätebezeichnung (von der Bank oder aus den Einstellungen). */
-      knownMedium(): string | undefined { return (this.tanMedium ?? undefined) || this.hgTanMedium || undefined; }
 
       /** Aktives TAN-Medium der Person bei der Bank (HKTAB, Version 5 dann 4) – einmal je Sitzung. */
       private async medium(): Promise<string | undefined> {
@@ -788,64 +800,11 @@ export class FinTSProvider implements PaymentProvider {
         const d = super.createDialog(cfg);
         const dd = d as unknown as DialogInternals;
         const origSync = dd.sync.bind(d);
-        const rawSendFn = dd.send.bind(d);
-        // Verlangt die Bank die Gerätebezeichnung, sie in jedes HKTAN (Prozess 4) eintragen
-        const origSend = async (raw: unknown) => {
-          const medium = NEEDS_MEDIUM.has(blz) ? this.knownMedium() : undefined;
-          if (medium) {
-            for (const sg of (raw as { segments: { type?: string; version?: number; process?: string; segmentReference?: string; serialize: () => unknown[] }[] }).segments) {
-              if (sg.type !== "HKTAN" || (sg.version ?? 0) < 6 || (sg.process ?? "4") !== "4") continue;
-              const ref = sg.segmentReference ?? "";
-              sg.serialize = () => ["4", ref, "", "", "", "", "", "", "", "", medium];
-            }
-          }
-          return rawSendFn(raw);
-        };
-        dd.send = origSend as typeof dd.send;
+
         dd.sync = async () => {
           let r: unknown;
-          // FinTS sieht die Synchronisierung (HKSYN, neue Kundensystem-ID) nur EINMAL je Installation vor;
-          // danach gilt die ID weiter und jeder Dialog beginnt direkt mit der Anmeldung. Die Bibliothek
-          // synchronisiert vor jedem Dialog neu. Die Sparkasse duldet das, die apoBank lehnt kurz
-          // aufeinanderfolgende Synchronisierungen mit 9010 ab. Daher: Ergebnis der letzten erfolgreichen
-          // Synchronisierung merken und bei solchen Banken wiederverwenden statt neu zu synchronisieren.
-          const cached = SYNC_CACHE.get(systemKey);
-          if (cached && REUSE_SYNC.has(blz)) {
-            Object.assign(d, structuredClone(cached));
-            log.info(`Synchronisierung ${blz}: übersprungen, gemerkte Kundensystem-ID und Bankparameter`);
-          } else {
-            let lastErr: unknown;
-            let synced = false;
-            for (let attempt = 0; attempt < 2; attempt++) {
-              try { r = await origSync(); lastErr = undefined; synced = true; break; }
-              catch (e) {
-                lastErr = e;
-                const msg = e instanceof Error ? e.message : String(e);
-                // 9010 zusammen mit PIN-Fehlern ist eine falsche Anmeldung, keine abgelehnte Wiederholung
-                if (!/\[9010\]/.test(msg) || /99[34]\d|9340/.test(msg)) break;
-                REUSE_SYNC.add(blz);
-                const again = SYNC_CACHE.get(systemKey);
-                if (again) {
-                  Object.assign(d, structuredClone(again));
-                  lastErr = undefined;
-                  log.info(`Synchronisierung ${blz}: 9010 – nehme gemerkte Kundensystem-ID und Bankparameter`);
-                  break;
-                }
-                if (attempt === 0) {
-                  log.warn(`Synchronisierung ${blz}: 9010, noch nichts gemerkt – neuer Versuch in 8 s`);
-                  await new Promise((res) => setTimeout(res, 8000));
-                  (d as unknown as { dialogId: string; msgNo: number }).dialogId = "0";
-                  (d as unknown as { msgNo: number }).msgNo = 1;
-                }
-              }
-            }
-            if (lastErr) throw tagStep(lastErr, "Synchronisierung");
-            if (synced) {
-              const snap: Record<string, unknown> = {};
-              for (const k of SYNC_FIELDS) snap[k] = (d as unknown as Record<string, unknown>)[k];
-              try { SYNC_CACHE.set(systemKey, structuredClone(snap)); } catch { /* nicht klonbar – dann eben nicht */ }
-            }
-          }
+          try { r = await origSync(); }
+          catch (e) { throw tagStep(e, "Synchronisierung"); }
           // „999“ (Einschritt ohne TAN) neben echten Verfahren: Die Bibliothek signiert dann ALLES mit 999 –
           // Banken wie die apoBank lehnen das ab (9370 „Anzahl Signaturen unzureichend“). Also weglassen.
           const real = (d.tanMethods as TanMethodLike[]).filter((m) => m.securityFunction !== "999");
