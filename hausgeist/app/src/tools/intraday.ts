@@ -95,9 +95,9 @@ export function intradayTools(ctx: ToolContext) {
     tool("fund_status", "Louis als Fondsmanager: Depot, offene Positionen mit These, letzte Trades mit Rückblick, aktuelle Strategie und Lehren.", {}, safe(async () => {
       if (!ctx.fund) throw new Error("Fondsmanager nicht aktiv");
       const s = ctx.fund.state();
-      const [acc, pos] = await Promise.all([alpaca.account(), alpaca.positions()]);
+      const [acc, pos, orders] = await Promise.all([alpaca.account(), alpaca.positions(), ctx.fund.openOrders().catch(() => [])]);
       return ok({ depot: { wert: acc.equity, bar: acc.cash }, positionen: pos.map((p) => ({ wert: p.symbol, stueck: p.qty, einstand: p.avg_entry_price, kurs: p.current_price, gv: p.unrealized_pl, these: s.journal.filter((j) => j.symbol === p.symbol && j.status === "open").at(-1)?.thesis })),
-        letzte_trades: s.journal.slice(-10), strategie: s.strategy, lehren: s.lessons.slice(-10), beobachtung: s.watchlist, protokoll: s.log.slice(-6) });
+        offene_orders: orders, letzte_trades: s.journal.slice(-10), strategie: s.strategy, lehren: s.lessons.slice(-10), beobachtung: s.watchlist, protokoll: s.log.slice(-6) });
     })),
 
     // (need) – Fondsmanager oder klare Fehlermeldung
@@ -113,6 +113,14 @@ export function intradayTools(ctx: ToolContext) {
     tool("fund_update_strategy", "Fondsmanager: Anlagestrategie im Depot ersetzen (vollständiger neuer Text), wenn der Nutzer neue Regeln vorgibt. Begründung angeben.", {
       strategy: z.string().min(80).max(4000), why: z.string().min(10),
     }, safe(async (a) => { need().updateStrategy(a.strategy, a.why); return ok("Strategie im Depot aktualisiert"); })),
+
+    tool("fund_close_position", "Fondsmanager: Depot-Position ganz schließen (Paper), offene Orders des Werts werden storniert. Begründung fürs Journal.", {
+      symbol: z.string(), reason: z.string().min(10),
+    }, safe(async (a) => ok(await need().close(a.symbol, a.reason)))),
+
+    tool("fund_cancel_order", "Fondsmanager: offene Order (ID aus fund_status → offene_orders) stornieren.", {
+      id: z.string(),
+    }, safe(async (a) => { await need().cancelOrder(a.id); return ok("storniert"); })),
 
     tool("fund_run_now", "Fondsmanager jetzt arbeiten lassen: 'morgen' (analysieren und handeln), 'mittag' (Check), 'abend' (Rückblick, Lehren, Strategie).", {
       kind: z.enum(["morgen", "mittag", "abend"]).default("morgen"),

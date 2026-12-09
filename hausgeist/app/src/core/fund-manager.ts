@@ -100,6 +100,34 @@ export class FundManager {
     return j;
   }
 
+  /** Position ganz schließen (offene Orders des Werts vorher storniert), Journal abschließen. */
+  async close(symbol: string, reason: string): Promise<{ geschlossen: string; pnl: string }> {
+    const a = this.alpaca;
+    const sym = symbol.toUpperCase();
+    const pos = (await a.positions()).find((p) => p.symbol === sym);
+    if (!pos) throw new Error(`Keine Position in ${sym}`);
+    for (const o of (await a.orders("open")).filter((o) => o.symbol === sym)) await a.cancelOrder(o.id).catch(() => undefined);
+    await a.closePosition(sym);
+    const s = this.state();
+    const j = [...s.journal].reverse().find((e) => e.symbol === sym && e.status === "open");
+    if (j) Object.assign(j, { status: "closed", closed: new Date().toISOString(), exit: Number(pos.current_price), pnl: Number(pos.unrealized_pl), review: reason });
+    this.save(s);
+    this.note("close", `${sym} geschlossen (${Number(pos.unrealized_pl).toFixed(2)} $) – ${reason}`);
+    return { geschlossen: sym, pnl: pos.unrealized_pl };
+  }
+
+  /** Offene Orders kompakt (für Status und Prüfung). */
+  async openOrders() {
+    return (await this.alpaca.orders("open")).map((o) => ({ id: o.id, wert: o.symbol, seite: o.side, typ: o.type, stueck: o.qty, limit: o.limit_price ?? undefined, stop: o.stop_price ?? undefined,
+      teile: o.legs?.map((l) => ({ typ: l.type, limit: l.limit_price ?? undefined, stop: l.stop_price ?? undefined, status: l.status })) }));
+  }
+
+  async cancelOrder(id: string): Promise<void> {
+    if (!(await this.alpaca.orders("open")).some((o) => o.id === id)) throw new Error("Keine offene Order mit dieser ID");
+    await this.alpaca.cancelOrder(id);
+    this.note("cancel", `Order ${id} storniert`);
+  }
+
   updateStrategy(strategy: string, why: string): void {
     const s = this.state(); s.strategy = strategy; this.save(s); this.note("strategie", why);
   }
@@ -160,18 +188,7 @@ export class FundManager {
         this.note("trade", `${x.side === "long" ? "Kauf" : "Leerverkauf"} ${qty} ${x.symbol} @ ~${price.toFixed(2)} – ${x.thesis}`);
         return ok({ order: order.status, qty, ca_preis: price, hinweis: qty * price >= equity * 0.149 ? "auf 15 % des Depots begrenzt" : undefined });
       }),
-      tool("close", "Position (ganz) schließen, mit Begründung fürs Journal.", { symbol: z.string(), reason: z.string().min(10) }, async (x) => {
-        const pos = (await a.positions()).find((p) => p.symbol === x.symbol);
-        if (!pos) throw new Error(`Keine Position in ${x.symbol}`);
-        for (const o of (await a.orders("open")).filter((o) => o.symbol === x.symbol)) await a.cancelOrder(o.id).catch(() => undefined);
-        await a.closePosition(x.symbol);
-        const s = this.state();
-        const j = [...s.journal].reverse().find((e) => e.symbol === x.symbol && e.status === "open");
-        if (j) Object.assign(j, { status: "closed", closed: new Date().toISOString(), exit: Number(pos.current_price), pnl: Number(pos.unrealized_pl), review: x.reason });
-        this.save(s);
-        this.note("close", `${x.symbol} geschlossen (${Number(pos.unrealized_pl).toFixed(2)} $) – ${x.reason}`);
-        return ok({ geschlossen: x.symbol, pnl: pos.unrealized_pl });
-      }),
+      tool("close", "Position (ganz) schließen, mit Begründung fürs Journal.", { symbol: z.string(), reason: z.string().min(10) }, async (x) => ok(await this.close(x.symbol, x.reason))),
       tool("cancel_order", "Offene Order stornieren.", { id: z.string() }, async (x) => { await a.cancelOrder(x.id); return ok("storniert"); }),
       tool("journal", "Eigenes Handelsjournal: offene und geschlossene Positionen mit These, Ergebnis und Rückblick; dazu Strategie, Lehren und Beobachtungsliste.", {}, async () => {
         const s = this.state();

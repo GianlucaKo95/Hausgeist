@@ -61,7 +61,7 @@ export class AlpacaPaper {
     return this.call<{ id: string; status: string; symbol: string }>(PAPER, "/v2/orders", { method: "POST", body: JSON.stringify(body) });
   }
   orders(status: "open" | "closed" | "all" = "open", limit = 50) {
-    return this.call<{ id: string; symbol: string; side: string; qty: string | null; notional: string | null; type: string; status: string; filled_avg_price: string | null; submitted_at: string; legs?: unknown[] }[]>(PAPER, `/v2/orders?status=${status}&limit=${limit}&nested=true`);
+    return this.call<{ id: string; symbol: string; side: string; qty: string | null; notional: string | null; type: string; status: string; filled_avg_price: string | null; submitted_at: string; limit_price?: string | null; stop_price?: string | null; legs?: { id: string; type: string; limit_price?: string | null; stop_price?: string | null; status: string }[] }[]>(PAPER, `/v2/orders?status=${status}&limit=${limit}&nested=true`);
   }
   cancelOrder(id: string) { return this.call<unknown>(PAPER, `/v2/orders/${encodeURIComponent(id)}`, { method: "DELETE" }); }
   /** Kursbild mehrerer Werte (letzter Kurs, Tagesveränderung, Vortag). */

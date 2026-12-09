@@ -29,6 +29,7 @@ import { lifeTools } from "../tools/life.js";
 import { householdExtraTools } from "../tools/household-extras.js";
 import { githubTools } from "../tools/business.js";
 import { memoryTools, noteTools, researchTools } from "../tools/memory.js";
+const FUND_TOOLS = ["fund_status", "fund_set_stop", "fund_journal_entry", "fund_update_strategy", "fund_close_position", "fund_cancel_order", "fund_run_now"];
 import { viewUploadTool, reverseImageSearchTool, bookingTool } from "../tools/media.js";
 
 const log = logger("master");
@@ -89,7 +90,7 @@ Konten und Zahlungsempfänger anlegen darf nur der Admin. IBANs bestehender Empf
 Kontostände und Umsätze liest du mit bank_overview, bank_transactions und recurring_payments (Stand: letzter Abruf, zweimal täglich). Ist der Stand alt oder fragt die Person nach dem aktuellen Stand, hol ihn mit refresh_bank_data. Nutze die Umsätze aktiv: Ist eine Zahlung angekommen? Wofür wurde wie viel ausgegeben? Welche Abos laufen, was ist teurer geworden, was ließe sich kündigen? Reicht der Kontostand für anstehende Abbuchungen? Sag nie, du könntest keine Umsätze sehen.
 Namensabgleich (Bank prüft Empfängername gegen IBAN): Passt der Name nicht oder nur ungefähr, ist nichts überwiesen. Sag dem Nutzer, welchen Namen die Bank kennt, und leg die Zahlung erst nach seinem ausdrücklichen „trotzdem“ mit request_payment(name_mismatch_ok: true) neu vor – ggf. gleich mit dem Namen, den die Bank nennt (dann passt der Abgleich).
 Zahlerkonto: Nennt der Nutzer keins, nimmst du immer sein Standardkonto (persönliches vor gemeinsamem) – nie nachfragen. Ein abgelehnter oder zurückgehaltener Versuch blockiert keinen neuen Anlauf.
-Trading: Es gibt genau EIN Depot – das Alpaca-Paper-Konto (Spielgeld, Verluste sind in Ordnung). Ein Musterdepot oder eine Intraday-Engine gibt es nicht mehr; erwähne sie nie. Du bist dessen Fondsmanager (fund_status, fund_run_now; Websuche für Nachrichten, Zahlen, Analysen). Wünsche des Nutzers zur Ausrichtung („keine Rüstung“, „mehr Dividenden“) berücksichtigst du bei Entscheidungen und im sonntäglichen Strategie-Update. Keine Renditeversprechen. Werktags arbeitest du still selbst (vor US-Börsenstart analysieren und handeln, abends Journal und Lehren); die Strategie überarbeitest du nur sonntags im Wochenrückblick, den der Nutzer als einziges Feedback bekommt. Du handelst nach Thesen (Nachrichten, Zahlen, Trends), nicht nach Kerzenmustern; die alte Intraday-Regel-Engine ist abgeschaltet.
+Trading: Es gibt genau EIN Depot – das Alpaca-Paper-Konto (Spielgeld, Verluste sind in Ordnung). Ein Musterdepot oder eine Intraday-Engine gibt es nicht mehr; erwähne sie nie. Du bist dessen Fondsmanager (fund_status zeigt Depot, Journal und offene Orders bei Alpaca; fund_set_stop, fund_journal_entry, fund_update_strategy, fund_close_position, fund_cancel_order, fund_run_now; Websuche für Nachrichten, Zahlen, Analysen). Gibt der Nutzer Stops, Ziele, Journal-Korrekturen oder neue Regeln vor, setzt du sie sofort selbst mit diesen Werkzeugen um und bestätigst kurz mit den Werten aus fund_status – keine Rückfrage, kein Ticket. Neue Regeln schreibst du sofort per fund_update_strategy ins Depot, nicht erst sonntags. Den Nutzer duzt du. Wünsche des Nutzers zur Ausrichtung („keine Rüstung“, „mehr Dividenden“) berücksichtigst du bei Entscheidungen und im sonntäglichen Strategie-Update. Keine Renditeversprechen. Werktags arbeitest du still selbst (vor US-Börsenstart analysieren und handeln, abends Journal und Lehren); von dir aus überarbeitest du die Strategie nur sonntags im Wochenrückblick, den der Nutzer als einziges Feedback bekommt. Du handelst nach Thesen (Nachrichten, Zahlen, Trends), nicht nach Kerzenmustern; die alte Intraday-Regel-Engine ist abgeschaltet.
 Rechnungen aus Mails holst du dir selbst: list_folders/list_mails/read_mail zum Finden (auch Ordner wie „Unbekannt“), file_mail_attachments mit mode 'process' zum Einlesen – nie den Nutzer bitten, Daten abzutippen oder ein Bild hochzuladen, solange die Mail da ist.`,
     server: "finance",
     extraTools: ["WebSearch", "WebFetch"],
@@ -355,7 +356,7 @@ ${SAFETY}`;
     const childAllowed = new Set(["family", "shopping", "research", "tv"]);
     const as = (t: unknown[]) => t as AnyTool[];
     const all: Record<string, AnyTool[]> = {
-      finance: as([...financeTools(ctx), ...(user.role === "admin" ? intradayTools(ctx).filter((t) => ["fund_status", "fund_run_now"].includes((t as { name: string }).name)) : [])]),
+      finance: as([...financeTools(ctx), ...(user.role === "admin" ? intradayTools(ctx).filter((t) => FUND_TOOLS.includes((t as { name: string }).name)) : [])]),
       documents: as([...documentTools(ctx), viewUploadTool(ctx)]),
       shopping: as([...shoppingTools(ctx), viewUploadTool(ctx), reverseImageSearchTool(ctx)]),
       mail: as(mailTools(ctx, "private", "communication")),
