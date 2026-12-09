@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db } from "../core/db.js";
 import { formatEuro } from "../core/checks.js";
 import { ok, safe, requireAdult, findUser, type ToolContext } from "./context.js";
+import { dealsFor, readOffers, type Offer } from "../core/price-service.js";
 
 /** Amazon-Artikelnummer (ASIN) aus Link oder direkt. */
 export function asinOf(v: string): string | null {
@@ -19,8 +20,52 @@ export function amazonCartLink(items: { asin: string; qty: number }[], domain = 
   return `https://www.${domain}/gp/aws/cart/add.html?${q}`;
 }
 
+const fmtOffer = (o: Offer) => ({
+  shop: o.shop, preis: o.price_cents != null ? formatEuro(o.price_cents) : undefined,
+  versand: o.shipping_cents != null ? formatEuro(o.shipping_cents) : undefined,
+  lieferbar: o.available ?? undefined, produkt: o.name, ean: o.gtin ?? undefined, link: o.url, problem: o.error,
+});
+
 export function shoppingTools(ctx: ToolContext) {
   return [
+    tool("price_check", "Preise JETZT direkt auf Shop-Produktseiten lesen (eigener Preisdienst: strukturierte Produktdaten, nur wo der Shop es erlaubt, kein Amazon/idealo/geizhals). Für die Prüfung der besten Angebote im Preisvergleich. Gibt Preis, Versand (falls angegeben), Lieferbarkeit und EAN.", {
+      urls: z.array(z.string().url()).min(1).max(8),
+    }, safe(async (a) => ok((await readOffers(a.urls)).map(fmtOffer)))),
+
+    tool("price_watch", "Produkt dauerhaft beobachten (eigener Preisdienst, täglich, ohne Kosten): Name, EAN falls bekannt, Produktseiten mehrerer Shops (keine Amazon-Links), optional Zielpreis. Gemeldet wird beim Zielpreis oder einem echten Tiefpreis (unter dem Tiefstwert der letzten 90 Tage). Bei bestehendem Produkt werden Shops/Zielpreis ergänzt.", {
+      name: z.string().min(2).max(120), ean: z.string().regex(/^\d{8,14}$/).optional(),
+      urls: z.array(z.string().url()).min(1).max(15), target_eur: z.number().positive().optional(),
+    }, safe(async (a) => {
+      const pw = ctx.priceWatch;
+      if (!pw) throw new Error("Preisdienst nicht verfügbar");
+      const w = pw.add(ctx.user.id, { name: a.name, ean: a.ean ?? null, urls: a.urls, target_cents: a.target_eur != null ? Math.round(a.target_eur * 100) : undefined });
+      const offers = await readOffers(w.urls);
+      pw.record(w, offers);
+      return ok({ beobachtet: w.name, id: w.id, zielpreis: w.target_cents != null ? formatEuro(w.target_cents) : undefined, heute: offers.map(fmtOffer) });
+    })),
+
+    tool("price_watches", "Beobachtete Produkte mit aktuellem Bestpreis, Tiefstpreis 90 Tage und Zielpreis.", {}, safe(async () => {
+      const pw = ctx.priceWatch;
+      if (!pw) throw new Error("Preisdienst nicht verfügbar");
+      return ok(pw.all(ctx.user.id).map((w) => {
+        const last = w.history.length ? w.history.filter((h) => h.date === w.history[w.history.length - 1].date) : [];
+        const best = last.filter((h) => h.available !== false).sort((x, y) => x.cents - y.cents)[0];
+        const low = pw.lowBefore(w);
+        return { id: w.id, name: w.name, ean: w.ean ?? undefined, shops: w.urls.length, zielpreis: w.target_cents != null ? formatEuro(w.target_cents) : undefined,
+          bestpreis: best ? `${formatEuro(best.cents)} bei ${best.shop} (${best.date})` : "noch kein Preis", tiefstpreis_90_tage: low != null ? formatEuro(low) : undefined };
+      }));
+    })),
+
+    tool("price_unwatch", "Beobachtung eines Produkts beenden (gekauft oder kein Interesse mehr).", { name: z.string().min(1) }, safe(async (a) => {
+      if (!ctx.priceWatch) throw new Error("Preisdienst nicht verfügbar");
+      return ok(ctx.priceWatch.remove(ctx.user.id, a.name) ? "Beobachtung beendet" : "Nicht gefunden");
+    })),
+
+    tool("deals", "Aktuelle Deals und Gutscheine zu einem Produkt/Shop von mydealz (offizieller Feed).", { query: z.string().min(2).max(80) }, safe(async (a) => {
+      const d = await dealsFor(a.query);
+      return ok(d.length ? d : "Keine aktuellen Deals gefunden (oder Feed nicht erreichbar)");
+    })),
+
     tool("amazon_cart_link", "Warenkorb-Link für Amazon bauen: öffnet die Amazon-App mit den Artikeln im Warenkorb – der Nutzer muss nur noch kaufen. Artikel als ASIN oder Amazon-Link (ASIN findest du per Websuche, z. B. „site:amazon.de Dyson V15 Filter“). Amazon-Seiten selbst kannst du nicht lesen.", {
       items: z.array(z.object({ item: z.string().min(5).describe("ASIN oder Amazon-Link"), qty: z.number().int().min(1).max(20).default(1), name: z.string().optional() })).min(1).max(20),
     }, safe(async (a) => {

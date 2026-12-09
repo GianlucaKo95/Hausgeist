@@ -5,6 +5,7 @@ import type { Orders } from "../core/orders.js";
 import type { Trips } from "../core/trips.js";
 import type { TaxFolder } from "../core/tax-folder.js";
 import type { Spending } from "../core/spending.js";
+import type { PriceWatch } from "../core/price-service.js";
 import type { ActionOrigin } from "../core/checks.js";
 import type { BankSync } from "../core/banking-sync.js";
 import type { ProactiveHub } from "../core/proactive.js";
@@ -54,6 +55,7 @@ export interface ToolContext {
   trips?: Trips;
   tax?: TaxFolder;
   spending?: Spending;
+  priceWatch?: PriceWatch;
   /** Kontostände und Umsätze (nur lesend). */
   banking?: BankSync;
   /** Woher der Auftrag kommt: Chat/Wecker (Person selbst) oder Hintergrund-Routine – entscheidet über den Autopilot. */

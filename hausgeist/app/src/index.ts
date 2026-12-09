@@ -12,6 +12,8 @@ import { Trips } from "./core/trips.js";
 import { TaxFolder } from "./core/tax-folder.js";
 import { Spending } from "./core/spending.js";
 import { startHouseholdWatch } from "./core/household-watch.js";
+import { PriceWatch } from "./core/price-service.js";
+import { startPriceWatch } from "./core/price-watch-job.js";
 import { MailWorker } from "./core/mail-worker.js";
 import { PushDigest, DIGEST_TITLES } from "./core/push-digest.js";
 import { syncAvatars } from "./core/avatar-hosting.js";
@@ -164,6 +166,7 @@ async function main() {
   const trips = new Trips(config.dataDir);
   const tax = new TaxFolder(config.dataDir);
   const spending = new Spending(config.dataDir, config.anthropic_api_key, config.light_model);
+  const priceWatch = new PriceWatch(config.dataDir);
   intake.tax = tax;
   // Jede neue Mail sofort prüfen (Harvey + Team); Pakete verfolgen
   const parcels = new Parcels(config);
@@ -208,10 +211,11 @@ async function main() {
   const saveSettings = async (patch: Record<string, unknown>) => { await settingsRef?.update(patch); };
   const banking = new BankSync(config, fints);
   executor.banking = banking;
-  const base = { life, orders, trips, tax, spending, fund, parcels, config, ha, calendar, paperless, actions, finance, intake, shopping, fritz, pc, positions, tv, alpaca, intraday, saveSettings, proactive, banking };
+  const base = { life, orders, trips, tax, spending, priceWatch, fund, parcels, config, ha, calendar, paperless, actions, finance, intake, shopping, fritz, pc, positions, tv, alpaca, intraday, saveSettings, proactive, banking };
   const master = new MasterAgent(config, base);
   masterRef = master;
   startLifeWatch(life, ha, () => masterRef);
+  startPriceWatch(priceWatch, ha);
   startHouseholdWatch({ life, orders, trips, tax, spending, banking, ha, master: () => masterRef, digest: () => digest, config });
   const routines = new Routines(config, ha, base, fints);
   routines.intraday = intraday;
