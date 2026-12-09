@@ -101,9 +101,13 @@ export function intradayTools(ctx: ToolContext) {
     })),
 
     // (need) – Fondsmanager oder klare Fehlermeldung
-    tool("fund_set_stop", "Fondsmanager: Stop (und optional Kursziel) für eine bestehende Depot-Position setzen oder ändern (Paper, ersetzt alte Stops/Ziele des Werts).", {
-      symbol: z.string(), stop: z.number().positive(), target: z.number().positive().optional(),
-    }, safe(async (a) => ok(await need().setStop(a.symbol, a.stop, a.target)))),
+    tool("fund_set_stop", "Fondsmanager: Stop (und optional Kursziel) für eine bestehende Depot-Position setzen oder ändern (Paper, ersetzt alte Verkaufsorders des Werts). sell_at_target=0.5: bei Ziel nur die Hälfte verkaufen, der Rest läuft mit Stop weiter.", {
+      symbol: z.string(), stop: z.number().positive(), target: z.number().positive().optional(), sell_at_target: z.number().min(0.1).max(1).default(1),
+    }, safe(async (a) => ok(await need().setStop(a.symbol, a.stop, a.target, a.sell_at_target)))),
+
+    tool("fund_sell_part", "Fondsmanager: einen Teil einer Depot-Position jetzt verkaufen (Paper, Markt). Danach Stop/Ziel für den Rest mit fund_set_stop setzen.", {
+      symbol: z.string(), qty: z.number().int().positive(), reason: z.string().min(10),
+    }, safe(async (a) => ok(await need().sellPart(a.symbol, a.qty, a.reason)))),
 
     tool("fund_journal_entry", "Fondsmanager: Journaleintrag einer offenen Position anlegen oder berichtigen (fehlender Eintrag, Stückzahl weicht vom Depot ab, Ziel/Stop/These nachtragen). Stückzahl/Einstand ohne Angabe aus dem Depot.", {
       symbol: z.string(), thesis: z.string().min(10).optional(), horizon: z.string().optional(), stop: z.number().positive().optional(), target: z.number().positive().optional(),

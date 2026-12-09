@@ -73,3 +73,18 @@ test("Bring!: beide Antwortformen werden gelesen", async () => {
   assert.equal(alt.open[0].spec, "2x");
   assert.equal(alt.done[0].name, "Milch");
 });
+
+test("Fonds: Teilverkauf bei Ziel teilt in OCO + Rest-Stop", async () => {
+  const { FundManager } = await import("../dist/core/fund-manager.js");
+  const sent = [];
+  const fake = {
+    positions: async () => [{ symbol: "ICE", qty: "28", current_price: "190", unrealized_pl: "0" }],
+    orders: async () => [{ id: "o1", symbol: "ICE", side: "sell" }],
+    cancelOrder: async (id) => sent.push(["cancel", id]),
+    submitExit: async (o) => { sent.push(["exit", o.qty, o.target ?? null]); return { status: "new" }; },
+  };
+  const fm = new FundManager({ dataDir: mkdtempSync(join(tmpdir(), "fund-")) }, fake);
+  const r = await fm.setStop("ICE", 175, 206, 0.5);
+  assert.equal(r.bei_ziel, 14);
+  assert.deepEqual(sent, [["cancel", "o1"], ["exit", 14, 206], ["exit", 14, null]]);
+});

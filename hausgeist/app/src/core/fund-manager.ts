@@ -56,7 +56,7 @@ export class FundManager {
    * Stop (und optional Ziel) für eine bestehende Position setzen: alte Verkaufs-Orders (Stops/Ziele) des Werts
    * werden storniert, dann eine neue GTC-Absicherung über die ganze Stückzahl. Journal wird nachgezogen.
    */
-  async setStop(symbol: string, stop: number, target?: number): Promise<{ order: string; qty: number; abstand_prozent: number }> {
+  async setStop(symbol: string, stop: number, target?: number, atTarget = 1): Promise<{ order: string; qty: number; bei_ziel: number; abstand_prozent: number }> {
     const a = this.alpaca;
     const pos = (await a.positions()).find((p) => p.symbol === symbol.toUpperCase());
     if (!pos) throw new Error(`Keine Position in ${symbol}`);
@@ -66,13 +66,16 @@ export class FundManager {
     if (stop >= price) throw new Error(`Stop ${stop} liegt nicht unter dem Kurs ${price.toFixed(2)}`);
     if (target && target <= price) throw new Error(`Ziel ${target} liegt nicht über dem Kurs ${price.toFixed(2)}`);
     for (const o of (await a.orders("open")).filter((o) => o.symbol === pos.symbol && o.side === "sell")) await a.cancelOrder(o.id).catch(() => undefined);
-    const order = await a.submitExit({ symbol: pos.symbol, qty, stop, target, client_order_id: `hgs-${Date.now()}` });
+    // Teilverkauf: OCO (Ziel+Stop) nur für den Anteil, der Rest bekommt einen reinen Stop und läuft weiter.
+    const tq = target && atTarget < 1 && qty >= 2 ? Math.min(qty - 1, Math.max(1, Math.round(qty * atTarget))) : target ? qty : 0;
+    const order = await a.submitExit({ symbol: pos.symbol, qty: tq || qty, stop, target: tq ? target : undefined, client_order_id: `hgs-${Date.now()}` });
+    if (tq && tq < qty) await a.submitExit({ symbol: pos.symbol, qty: qty - tq, stop, client_order_id: `hgs-${Date.now()}-r` });
     const s = this.state();
     const j = [...s.journal].reverse().find((e) => e.symbol === pos.symbol && e.status === "open");
     if (j) Object.assign(j, { stop, ...(target ? { target } : {}) });
     this.save(s);
-    this.note("stop", `${pos.symbol}: Stop ${stop}${target ? `, Ziel ${target}` : ""} für ${qty} Stück`);
-    return { order: order.status, qty, abstand_prozent: Number((((stop - price) / price) * 100).toFixed(1)) };
+    this.note("stop", `${pos.symbol}: Stop ${stop}${target ? `, Ziel ${target} für ${tq} von ${qty} Stück` : ` für ${qty} Stück`}`);
+    return { order: order.status, qty, bei_ziel: tq, abstand_prozent: Number((((stop - price) / price) * 100).toFixed(1)) };
   }
 
   /**
@@ -114,6 +117,24 @@ export class FundManager {
     this.save(s);
     this.note("close", `${sym} geschlossen (${Number(pos.unrealized_pl).toFixed(2)} $) – ${reason}`);
     return { geschlossen: sym, pnl: pos.unrealized_pl };
+  }
+
+  /** Teil einer Position verkaufen; offene Verkaufsorders werden storniert (Stop danach neu setzen). */
+  async sellPart(symbol: string, qty: number, reason: string): Promise<{ verkauft: number; rest: number; hinweis: string }> {
+    const a = this.alpaca;
+    const sym = symbol.toUpperCase();
+    const pos = (await a.positions()).find((p) => p.symbol === sym);
+    if (!pos) throw new Error(`Keine Position in ${sym}`);
+    const have = Math.floor(Math.abs(Number(pos.qty)));
+    if (qty >= have) throw new Error(`${sym}: ${qty} ≥ Bestand ${have} – dafür die Position schließen`);
+    for (const o of (await a.orders("open")).filter((o) => o.symbol === sym && o.side === "sell")) await a.cancelOrder(o.id).catch(() => undefined);
+    await a.submitOrder({ symbol: sym, side: "sell", qty, type: "market", client_order_id: `hgp-${Date.now()}` });
+    const s = this.state();
+    const j = [...s.journal].reverse().find((e) => e.symbol === sym && e.status === "open");
+    if (j) j.qty = have - qty;
+    this.save(s);
+    this.note("trade", `Teilverkauf ${qty} ${sym} @ ~${Number(pos.current_price).toFixed(2)} – ${reason}`);
+    return { verkauft: qty, rest: have - qty, hinweis: "Verkaufsorders des Werts storniert – Stop/Ziel für den Rest jetzt neu setzen" };
   }
 
   /** Offene Orders kompakt (für Status und Prüfung). */
@@ -208,7 +229,8 @@ export class FundManager {
       tool("update_strategy", "Anlagestrategie überarbeiten (vollständiger neuer Text) – im sonntäglichen Wochenrückblick, wenn die Woche es begründet, oder wenn der Nutzer neue Regeln vorgibt; Begründung angeben.", { strategy: z.string().min(80).max(4000), why: z.string().min(10) }, async (x) => {
         this.updateStrategy(x.strategy, x.why); return ok("Strategie aktualisiert");
       }),
-      tool("set_stop", "Stop (und optional Kursziel) für eine BESTEHENDE Position setzen oder ändern – ersetzt alte Stops/Ziele des Werts, gilt bis auf Widerruf.", { symbol: z.string(), stop: z.number().positive(), target: z.number().positive().optional() }, async (x) => ok(await this.setStop(x.symbol, x.stop, x.target))),
+      tool("set_stop", "Stop (und optional Kursziel) für eine BESTEHENDE Position setzen oder ändern – ersetzt alte Stops/Ziele des Werts, gilt bis auf Widerruf. sell_at_target=0.5 verkauft bei Ziel nur die Hälfte, der Rest läuft mit Stop weiter. Nach einem Kauf mit Ziel so nachziehen, wenn die Strategie Teilverkäufe vorsieht.", { symbol: z.string(), stop: z.number().positive(), target: z.number().positive().optional(), sell_at_target: z.number().min(0.1).max(1).default(1) }, async (x) => ok(await this.setStop(x.symbol, x.stop, x.target, x.sell_at_target))),
+      tool("sell_part", "Einen Teil einer Position jetzt verkaufen (Markt), mit Begründung fürs Journal. Stops/Ziele des Werts danach mit set_stop für den Rest neu setzen.", { symbol: z.string(), qty: z.number().int().positive(), reason: z.string().min(10) }, async (x) => ok(await this.sellPart(x.symbol, x.qty, x.reason))),
       tool("journal_entry", "Journaleintrag einer offenen Position anlegen oder berichtigen (fehlender Eintrag, falsche Stückzahl, Ziel/Stop/These nachtragen). Stückzahl/Einstand ohne Angabe aus dem Depot.", {
         symbol: z.string(), thesis: z.string().min(10).optional(), horizon: z.string().optional(), stop: z.number().positive().optional(), target: z.number().positive().optional(),
         qty: z.number().positive().optional(), entry: z.number().positive().optional(), note: z.string().optional(),
