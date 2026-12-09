@@ -141,7 +141,10 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
   const memory = new LongMemory(config);
   listUsers().then((u) => memory.backfill(u)).catch(() => undefined);
   /** Gesprächspartner je Gespräch (Agent, der zuletzt allein geantwortet hat) */
-  const convSpeaker = new Map<string, string>();
+  // Auf dem Pi gespeichert: nach einem Add-on-Update (Neustart) antwortete sonst wieder Harvey in der dritten Person
+  const speakerFile = join(config.dataDir, "conversation-speakers.json");
+  const convSpeaker = new Map<string, string>(Object.entries((() => { try { return JSON.parse(readFileSync(speakerFile, "utf8")) as Record<string, string>; } catch { return {}; } })()));
+  const saveSpeakers = () => { try { writeFileSync(speakerFile, JSON.stringify(Object.fromEntries([...convSpeaker.entries()].slice(-500)))); } catch { /* egal */ } };
   const jobs = new ChatJobs(async (job) => {
     const target = (await listUsers()).find((u) => u.id === job.userId);
     if (!target?.notify_service) return;
@@ -292,7 +295,11 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
             await conversations.add(conv, "ghost", reply).catch(() => undefined);
             // Wer hat geantwortet? Genau ein Fachagent → er bleibt im Gespräch; sonst Harvey
             const spec = [...new Set(agentsUsed.filter((a) => a !== "koordinator"))];
-            if (spec.length === 1) convSpeaker.set(conv.id, spec[0]); else convSpeaker.delete(conv.id);
+            // Mehrere Agenten waren nur Helfer, wenn der bisherige Gesprächspartner dabei war – dann bleibt er
+            const prev = convSpeaker.get(conv.id);
+            if (spec.length === 1) convSpeaker.set(conv.id, spec[0]);
+            else if (!(prev && spec.includes(prev))) convSpeaker.delete(conv.id);
+            saveSpeakers();
             // Langzeitgedächtnis im Hintergrund – gilt danach in jedem Gespräch
             memory.learn(user.id, user.name, message, reply, conv.id);
             void conversations.autoTitle(conv, config, agentsUsed).catch(() => undefined);

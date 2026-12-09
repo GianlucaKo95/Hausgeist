@@ -75,10 +75,13 @@ export class ShoppingList {
       const def = api.find((l) => /zuhause|einkauf/i.test(l.name)) ?? api[0];
       return api.map((l) => ({ name: l.name, list_uuid: l.listUuid, stores: [], default: l === def } as unknown as BringList));
     }
-    return configured.map((c) => {
-      if (c.list_uuid) return c;
-      const m = api.find((l) => l.name.trim().toLowerCase() === c.name.trim().toLowerCase()) ?? (api.length === 1 ? api[0] : undefined);
-      return m ? ({ ...c, list_uuid: m.listUuid } as BringList) : c;
+    // Gleichnamige Listen (z. B. die leere Standardliste „Zuhause“ eines eigenen Hausgeist-Kontos neben der geteilten) –
+    // alle lesen, nicht nur die erste
+    return configured.flatMap((c) => {
+      if (c.list_uuid) return [c];
+      const ms = api.filter((l) => l.name.trim().toLowerCase() === c.name.trim().toLowerCase());
+      const use = ms.length ? ms : api.length === 1 ? api : [];
+      return use.length ? use.map((m, i) => ({ ...c, list_uuid: m.listUuid, default: i === 0 ? c.default : false } as BringList)) : [c];
     });
   }
 
@@ -109,6 +112,16 @@ export class ShoppingList {
   /** Woher die Liste kommt – damit eine leere Liste erklärbar ist. */
   async sources(): Promise<string[]> {
     const lists = await this.lists();
+    if (this.bring?.enabled) {
+      // Alle Listen des verbundenen Bring!-Kontos mit Anzahl offener Artikel – zeigt sofort, ob die geteilte Liste fehlt
+      try {
+        const api = await this.bring.lists();
+        const counts = await Promise.all(api.map(async (l) => `${l.name} (${(await this.bring!.items(l.listUuid).catch(() => [])).length} offen)`));
+        const mail = this.config.bring.email.replace(/^(.{2}).*(@.*)$/, "$1…$2");
+        return [`Bring!-Konto ${mail} sieht: ${counts.join(", ") || "keine Listen"}`, ...lists.map((l) => `gelesen: ${l.name} (${l.list_uuid ? "Bring!-API" : l.entity_id ?? "?"})`),
+          "Fehlt die Liste mit den Einträgen, ist sie nicht mit diesem Bring!-Konto geteilt: in der Bring!-App die Liste mit dieser E-Mail teilen."];
+      } catch { /* unten weiter */ }
+    }
     if (!lists.length) return [this.bring?.enabled ? "Bring!-Konto verbunden, aber keine Liste gefunden" : "kein Bring!-Konto verbunden – nur die Hausgeist-Liste"];
     return lists.map((l) => `${l.name}: ${l.list_uuid && this.bring?.enabled ? "Bring!-API" : l.entity_id ? `Home Assistant ${l.entity_id}` : "nicht verbunden"}`);
   }
