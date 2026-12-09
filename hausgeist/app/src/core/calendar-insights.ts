@@ -107,7 +107,7 @@ export function composeMessage(ev: { title: string; start: string; allDay: boole
 
 // ── Verknüpfung Erinnerung ↔ Termin (nur auf dem Pi, keine Datenbankänderung nötig) ──
 
-interface Link { uid: string | null; title: string; calendar: string; start: string; allDay: boolean; user_id: string; due: string }
+interface Link { uid: string | null; title: string; calendar: string; start: string; allDay: boolean; user_id: string; due: string; location?: string | null }
 
 function linkPath(config: Config): string {
   return join(config.dataDir ?? "/data", "calendar-reminders.json");
@@ -212,13 +212,15 @@ ${events.map((e, i) => describe(i, e, hub.ownerOf(e.calendar))).join("\n")}`;
       .filter((u) => !ev.private_to || u.id === ev.private_to);
     const key = `${ev.uid ?? `${ev.calendar}|${ev.title}`}|${ev.start.slice(0, 10)}|${r.kind}`;
     for (const u of targets) {
+      // Höchstens eine Erinnerung je Termin, Person und Tag – auch wenn das Modell den Anlass beim nächsten Lauf anders benennt
+      if (Object.values(links).some((l) => l.user_id === u.id && sameEvent(l, ev) && sameStart(l, ev) && berlinDay(new Date(l.due)) === berlinDay(at))) continue;
       const { data } = await db().from("reminders").upsert(
         { user_id: u.id, message: composeMessage(ev, at, r.todo), due_at: at.toISOString(), repeat: "none", source_key: sourceKey(key, u.id) },
         { onConflict: "source_key", ignoreDuplicates: true },
       ).select("id");
       if (data?.length) {
         created++;
-        links[data[0].id] = { uid: ev.uid ?? null, title: ev.title, calendar: ev.calendar, start: ev.start, allDay: ev.allDay, user_id: u.id, due: at.toISOString() };
+        links[data[0].id] = { uid: ev.uid ?? null, title: ev.title, calendar: ev.calendar, start: ev.start, allDay: ev.allDay, user_id: u.id, due: at.toISOString(), location: ev.location ?? null };
       }
     }
   }
@@ -238,7 +240,9 @@ async function cleanup(config: Config, events: CalendarEvent[], now: Date, to: D
     const start = eventStart(l);
     if (start.getTime() < now.getTime() - 2 * 86_400_000) { delete links[id]; continue; }
     if (start < now || start >= to) continue;
-    if (!events.some((e) => sameEvent(l, e) && sameStart(l, e))) stale.push(id);
+    const match = events.find((e) => sameEvent(l, e) && sameStart(l, e));
+    if (!match) stale.push(id);
+    else if (l.location === undefined) l.location = match.location ?? null; // ältere Verknüpfungen ergänzen
   }
   if (stale.length) {
     await db().from("reminders").delete().in("id", stale).eq("done", false);
@@ -256,4 +260,21 @@ async function cleanup(config: Config, events: CalendarEvent[], now: Date, to: D
     if (legacy.length) log.info(`${legacy.length} alte Kalender-Erinnerung(en) ersetzt`);
   }
   saveLinks(config, links);
+}
+
+/**
+ * Vorbereitung für einen Termin mit Anfahrt gehört in den Losfahr-Hinweis, nicht in eine eigene Mitteilung kurz davor.
+ * Erinnerungs-Routine: solche Erinnerungen (am Termintag, ≤ 3 h vorher) zurückstellen, bis der Losfahr-Hinweis sie
+ * mitnimmt – spätestens 30 Min. vor Beginn doch einzeln schicken (falls kein Losfahr-Hinweis kam).
+ */
+export function deferForDeparture(config: Config, reminderId: string, dueAt: string, now = Date.now()): boolean {
+  const l = loadLinks(config)[reminderId];
+  if (!l || l.allDay || !l.location || /zoom|teams|meet\.|webex|online|https?:/i.test(l.location)) return false;
+  const start = eventStart(l).getTime();
+  return start - Date.parse(dueAt) <= 3 * 3_600_000 && now < start - 30 * 60_000;
+}
+
+/** Offene Vorbereitungs-Erinnerungen einer Person zu genau diesem Termin (für den Losfahr-Hinweis). */
+export function prepRemindersFor(config: Config, userId: string, ev: CalendarEvent): string[] {
+  return Object.entries(loadLinks(config)).filter(([, l]) => l.user_id === userId && sameEvent(l, ev) && sameStart(l, ev)).map(([id]) => id);
 }

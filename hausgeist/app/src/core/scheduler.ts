@@ -21,7 +21,7 @@ import type { HomeAssistant } from "../adapters/homeassistant.js";
 import type { ToolContext } from "../tools/context.js";
 import { mailTools } from "../tools/mail.js";
 import { runMiniAgent, parseJsonObject } from "./mini-agent.js";
-import { planCalendarReminders, stillValid } from "./calendar-insights.js";
+import { deferForDeparture, planCalendarReminders, prepRemindersFor, stillValid } from "./calendar-insights.js";
 import { tuningStores } from "./agent-tuning.js";
 import { fetchWeather, homeCoords, briefLine } from "./weather.js";
 import { Conversations } from "./conversations.js";
@@ -381,6 +381,8 @@ export class Routines {
         await db().from("reminders").update({ done: true }).eq("id", r.id);
         continue;
       }
+      // Vorbereitung für einen Termin mit Anfahrt: kommt gebündelt mit dem Losfahr-Hinweis
+      if (r.repeat === "none" && deferForDeparture(this.config, r.id, r.due_at)) continue;
       const u = users.find((x) => x.id === r.user_id);
       if (u?.notify_service) await this.ha.notify(u.notify_service, sender("family", "Erinnerung"), r.message);
       const next = nextRun(new Date(r.due_at), r.repeat);
@@ -602,7 +604,16 @@ Erledige das jetzt selbstständig mit deinen Agenten. Gibt es danach etwas, das 
         const body = now > at
           ? `${e.title} um ${time} (${place}). ${min} Min. ${how} ${from} – eigentlich wärst du um ${leave} losgefahren, also jetzt direkt los.`
           : `${e.title} um ${time} (${place}). ${min} Min. ${how} ${from} plus ${this.config.departure_buffer_min} Min. Puffer – los um ${leave}.`;
-        await this.notifyUsers([u], sender("family", `Zeit loszufahren: ${e.title}`), body);
+        // Vorbereitung (Tasche, Unterlagen …) gleich mitnehmen statt einzeln kurz vorher
+        const prepIds = prepRemindersFor(this.config, u.id, e);
+        let prep = "";
+        if (prepIds.length) {
+          const { data: open } = await db().from("reminders").select("id, message").in("id", prepIds).eq("done", false);
+          const todos = [...new Set((open ?? []).map((r) => String(r.message).split(" – ").slice(1).join(" – ").trim()).filter(Boolean))];
+          if (todos.length) prep = ` Denk an: ${todos.join("; ")}.`;
+          if (open?.length) await db().from("reminders").update({ done: true }).in("id", open.map((r) => r.id));
+        }
+        await this.notifyUsers([u], sender("family", `Zeit loszufahren: ${e.title}`), body + prep);
         sent[key] = Date.now();
         log.info(`Losfahr-Hinweis für ${u.name}: ${e.title} (${min} Min.)`);
       }
