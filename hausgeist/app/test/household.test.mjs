@@ -1,0 +1,65 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Orders, defaultReturnDays } from "../dist/core/orders.js";
+import { Trips } from "../dist/core/trips.js";
+import { TaxFolder } from "../dist/core/tax-folder.js";
+import { Spending } from "../dist/core/spending.js";
+
+const dir = () => mkdtempSync(join(tmpdir(), "hh-"));
+
+test("Bestellung → Rücksendung → Erstattung", () => {
+  const o = new Orders(dir());
+  const { order } = o.addOrder("u1", { shop: "Amazon", items: "Kopfhörer", amount_cents: 5999, order_date: "2026-12-01" });
+  assert.equal(defaultReturnDays("Amazon.de"), 30);
+  assert.equal(order.return_by, "2027-01-03");
+  assert.equal(o.addOrder("u1", { shop: "amazon", items: "Kopfhörer", amount_cents: 5999, order_date: "2026-12-01" }).isNew, false);
+  o.markReturned("u1", { shop: "Amazon", amount_cents: 5999, date: "2026-12-05" });
+  assert.deepEqual(o.awaitingRefund(10, "2026-12-15").map((x) => x.id), [order.id]);
+  assert.equal(o.markRefunded("u1", { shop: "Amazon EU", amount_cents: 5999 })?.status, "erstattet");
+  assert.equal(o.all("u2").length, 0);
+});
+
+test("Buchungen bündeln sich zu einer Reise", () => {
+  const t = new Trips(dir());
+  t.addBooking("u1", { kind: "flug", title: "LH 1840 DUS → PMI", start: "2027-06-01T07:10" });
+  t.addBooking("u1", { kind: "hotel", title: "Hotel Can Bordoy", start: "2027-06-01", end: "2027-06-08", place: "Palma" });
+  t.addBooking("u1", { kind: "flug", title: "LH 1841 PMI → DUS", start: "2027-06-08T18:00" });
+  t.addBooking("u1", { kind: "hotel", title: "Hotel Berlin", start: "2027-09-10", end: "2027-09-12" });
+  const all = t.all("u1");
+  assert.equal(all.length, 2);
+  assert.equal(all[0].bookings.length, 3);
+  assert.equal(all[0].end, "2027-06-08");
+  assert.equal(t.startingIn(7, "2027-05-25").length, 1);
+});
+
+test("Steuermappe: Handwerker zählt nur der Arbeitsanteil", () => {
+  const tf = new TaxFolder(dir());
+  tf.add({ user_id: "u1", year: 2026, category: "handwerker", issuer: "Elektro Müller", date: "2026-03-01", amount_cents: 50000, labor_cents: 30000 });
+  tf.add({ user_id: "u1", year: 2026, category: "handwerker", issuer: "Sanitär Schmidt", date: "2026-05-01", amount_cents: 20000 });
+  tf.add({ user_id: "u1", year: 2026, category: "spende", issuer: "UNICEF", date: "2026-12-01", amount_cents: 5000 });
+  const s = tf.summary("u1", 2026);
+  const hw = s.find((x) => x.category === "handwerker");
+  assert.equal(hw.relevant_cents, 30000);
+  assert.equal(hw.total_cents, 70000);
+  assert.ok(hw.hints.length);
+  assert.equal(tf.summary("u2", 2026).length, 0);
+});
+
+test("Ausgaben: Kategorien, eigene Umbuchungen zählen nicht, Ausreißer", () => {
+  const sp = new Spending(dir());
+  const tx = (id, date, cents, name, iban = "") => ({ id, date, amount_cents: cents, name, iban, purpose: "", debit_order: false });
+  const months = ["2026-08", "2026-09", "2026-10"];
+  const txs = months.flatMap((m, i) => [tx(`r${i}`, `${m}-05`, -12000, "REWE Markt"), tx(`a${i}`, `${m}-10`, -3000, "Amazon EU")]);
+  txs.push(tx("r3", "2026-11-05", -12500, "REWE Markt"), tx("a3", "2026-11-10", -25000, "Amazon EU"), tx("own", "2026-11-12", -100000, "Ich", "DE02"));
+  const snaps = [{ account_id: "a", iban: "DE01", label: "Giro", holder_id: null, fetched_at: "x", status: "ok", balance: null, transactions: txs },
+    { account_id: "b", iban: "DE02", label: "Tagesgeld", holder_id: null, fetched_at: "x", status: "ok", balance: null, transactions: [] }];
+  const nov = sp.month(snaps, "2026-11");
+  assert.equal(nov.find((r) => r.category === "Lebensmittel").cents, 12500);
+  assert.ok(!nov.some((r) => r.cents === 100000));
+  assert.deepEqual(sp.outliers(snaps, "2026-11").map((o) => o.category), ["Online-Shopping"]);
+  sp.setCategory("amazon", "Haushalt und Einrichtung");
+  assert.equal(sp.categoryOf(tx("x", "2026-11-01", -100, "Amazon EU")), "Haushalt und Einrichtung");
+});

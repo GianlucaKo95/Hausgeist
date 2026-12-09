@@ -5,6 +5,8 @@ import type { IncomingMail } from "../agents/communication.js";
 import type { MasterAgent } from "../agents/master.js";
 import type { PushDigest } from "./push-digest.js";
 import type { Parcels } from "./parcels.js";
+import type { Orders } from "./orders.js";
+import type { Trips, BookingKind } from "./trips.js";
 import { Conversations } from "./conversations.js";
 import { backgroundSlot } from "./agent-slots.js";
 import { db, listUsers } from "./db.js";
@@ -14,7 +16,9 @@ import { logger } from "./log.js";
 
 const log = logger("mail-sofort");
 
-type Triage = { art: "werbung" | "info" | "wichtig" | "aufgabe"; kurz: string; pakete: { nummer: string; was?: string }[] };
+type Handel = { typ: "bestellung" | "ruecksendung" | "erstattung"; shop: string; artikel?: string; betrag_eur?: number; datum?: string; rueckgabe_tage?: number };
+type Buchung = { art: BookingKind; titel: string; beginn: string; ende?: string; ort?: string; buchungsnummer?: string; anbieter?: string; reise?: string };
+type Triage = { art: "werbung" | "info" | "wichtig" | "aufgabe"; kurz: string; pakete: { nummer: string; was?: string }[]; handel?: Handel | null; buchungen?: Buchung[] };
 
 /**
  * Jede neue Mail sofort: kurz einordnen (kleines Modell), Pakete verfolgen, bei Wichtigem informieren
@@ -32,6 +36,7 @@ export class MailWorker {
     private readonly master: () => MasterAgent | undefined,
     private readonly digest: () => PushDigest | null,
     private readonly parcels?: Parcels,
+    private readonly stores?: { orders?: Orders; trips?: Trips },
   ) {
     this.llm = new Anthropic({ apiKey: config.anthropic_api_key });
     this.convs = new Conversations(config.dataDir ?? "/data");
@@ -72,7 +77,9 @@ export class MailWorker {
 - wichtig: er sollte es zeitnah wissen, auch wenn nichts zu tun ist (Behörde, Bank-Sicherheit, Schule/Kita-Info, Arzt, Vertragsänderung, Kündigung)
 - aufgabe: es ist etwas zu tun (antworten, Termin eintragen/bestätigen, Frist, zahlen, Unterlagen schicken, Paket abholen, Rückruf)
 kurz: ein Satz, worum es geht (Absender + Kern).
-pakete: alle Sendungsnummern von DHL/Deutsche Post (auch aus Versandbestätigungen von Shops), mit „was“ = Shop/Inhalt.`,
+pakete: alle Sendungsnummern von DHL/Deutsche Post (auch aus Versandbestätigungen von Shops), mit „was“ = Shop/Inhalt.
+handel: nur bei Bestellbestätigung (typ bestellung), Bestätigung einer Rücksendung/Retourenlabel (ruecksendung) oder Erstattungsbestätigung (erstattung) eines Shops – sonst weglassen. Betrag in Euro, Datum JJJJ-MM-TT, rueckgabe_tage nur wenn genannt.
+buchungen: Reisebuchungen (Flug, Hotel, Bahn, Mietwagen, Fähre, Veranstaltung) aus Buchungs-/Reisebestätigungen – je Teilstrecke/Aufenthalt ein Eintrag. beginn/ende JJJJ-MM-TT oder JJJJ-MM-TTTHH:MM (bei Flügen/Zügen mit Abfahrtszeit, Ortszeit). titel kurz (z. B. „LH 1840 DUS → PMI“). Sonst leer.`,
       tools: [{
         name: "einordnung",
         description: "Ergebnis",
@@ -82,6 +89,8 @@ pakete: alle Sendungsnummern von DHL/Deutsche Post (auch aus Versandbestätigung
             art: { type: "string", enum: ["werbung", "info", "wichtig", "aufgabe"] },
             kurz: { type: "string" },
             pakete: { type: "array", items: { type: "object", properties: { nummer: { type: "string" }, was: { type: "string" } }, required: ["nummer"] } },
+            handel: { type: "object", properties: { typ: { type: "string", enum: ["bestellung", "ruecksendung", "erstattung"] }, shop: { type: "string" }, artikel: { type: "string" }, betrag_eur: { type: "number" }, datum: { type: "string" }, rueckgabe_tage: { type: "integer" } }, required: ["typ", "shop"] },
+            buchungen: { type: "array", items: { type: "object", properties: { art: { type: "string", enum: ["flug", "hotel", "bahn", "mietwagen", "faehre", "veranstaltung", "sonstiges"] }, titel: { type: "string" }, beginn: { type: "string" }, ende: { type: "string" }, ort: { type: "string" }, buchungsnummer: { type: "string" }, anbieter: { type: "string" }, reise: { type: "string" } }, required: ["art", "titel", "beginn"] } },
           },
           required: ["art", "kurz", "pakete"],
         },
@@ -91,7 +100,12 @@ pakete: alle Sendungsnummern von DHL/Deutsche Post (auch aus Versandbestätigung
     });
     const b = res.content.find((x) => x.type === "tool_use");
     const t = (b && b.type === "tool_use" ? b.input : {}) as Partial<Triage>;
-    return { art: (["werbung", "info", "wichtig", "aufgabe"] as const).find((a) => a === t.art) ?? "info", kurz: String(t.kurz ?? mail.subject).slice(0, 300), pakete: Array.isArray(t.pakete) ? t.pakete : [] };
+    return {
+      art: (["werbung", "info", "wichtig", "aufgabe"] as const).find((a) => a === t.art) ?? "info", kurz: String(t.kurz ?? mail.subject).slice(0, 300),
+      pakete: Array.isArray(t.pakete) ? t.pakete : [],
+      handel: t.handel && typeof t.handel === "object" && t.handel.shop ? t.handel : null,
+      buchungen: Array.isArray(t.buchungen) ? t.buchungen.filter((b) => b && b.titel && /^\d{4}-\d{2}-\d{2}/.test(String(b.beginn))) : [],
+    };
   }
 
   private async process(mail: IncomingMail): Promise<void> {
@@ -110,12 +124,38 @@ pakete: alle Sendungsnummern von DHL/Deutsche Post (auch aus Versandbestätigung
           if (this.parcels.enabled) await this.parcels.refresh(parcel).catch(() => undefined);
         }
       }
+      this.file(u, t);
       if (t.art === "werbung" || t.art === "info") continue;
       if (t.art === "wichtig" && u.notify_service) {
         await this.ha.notify(u.notify_service, sender("communication", "Wichtige Mail"), t.kurz);
         continue;
       }
       if (t.art === "aufgabe") await this.work(u, mail, t);
+    }
+  }
+
+  /** Bestellungen, Rücksendungen, Erstattungen und Reisebuchungen still ablegen – gemeldet wird nur, was ansteht. */
+  private file(u: AppUser, t: Triage): void {
+    const h = t.handel;
+    const o = this.stores?.orders;
+    if (h && o) {
+      const amount = typeof h.betrag_eur === "number" && h.betrag_eur > 0 ? Math.round(h.betrag_eur * 100) : null;
+      if (h.typ === "bestellung") {
+        const r = o.addOrder(u.id, { shop: h.shop, items: h.artikel ?? "", amount_cents: amount, order_date: h.datum, return_days: h.rueckgabe_tage });
+        if (r.isNew) log.info(`Bestellung gemerkt: ${h.shop}`);
+      } else if (h.typ === "ruecksendung") {
+        o.markReturned(u.id, { shop: h.shop, items: h.artikel, amount_cents: amount, date: h.datum });
+        this.digest()?.addDone(u.id, `Katrina achtet darauf, dass die Erstattung von ${h.shop}${amount ? ` (${(amount / 100).toFixed(2).replace(".", ",")} €)` : ""} ankommt`);
+      } else if (h.typ === "erstattung") {
+        const done = o.markRefunded(u.id, { shop: h.shop, amount_cents: amount, date: h.datum });
+        if (done) this.digest()?.addDone(u.id, `Erstattung von ${done.shop} ist bestätigt`);
+      }
+    }
+    const tr = this.stores?.trips;
+    for (const b of t.buchungen ?? []) {
+      if (!tr) break;
+      const r = tr.addBooking(u.id, { kind: b.art, title: b.titel, start: b.beginn, end: b.ende ?? null, place: b.ort ?? null, reference: b.buchungsnummer ?? null, provider: b.anbieter ?? null }, b.reise);
+      if (r.isNew) this.digest()?.addDone(u.id, `Rachel hat „${b.titel}“ zur Reise „${r.trip.title}“ gelegt`);
     }
   }
 

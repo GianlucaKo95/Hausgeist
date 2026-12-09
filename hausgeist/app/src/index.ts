@@ -6,6 +6,11 @@ import { initHiddenAccounts } from "./core/hidden-accounts.js";
 import { initCostBudget } from "./core/cost-budget.js";
 import { trackDirectApiCosts } from "./core/api-cost.js";
 import { startLifeWatch } from "./core/life-watch.js";
+import { Orders } from "./core/orders.js";
+import { Trips } from "./core/trips.js";
+import { TaxFolder } from "./core/tax-folder.js";
+import { Spending } from "./core/spending.js";
+import { startHouseholdWatch } from "./core/household-watch.js";
 import { MailWorker } from "./core/mail-worker.js";
 import { PushDigest, DIGEST_TITLES } from "./core/push-digest.js";
 import { syncAvatars } from "./core/avatar-hosting.js";
@@ -153,10 +158,15 @@ async function main() {
   initCostBudget(config.dataDir);
   trackDirectApiCosts();
   intake.life = life;
+  const orders = new Orders(config.dataDir);
+  const trips = new Trips(config.dataDir);
+  const tax = new TaxFolder(config.dataDir);
+  const spending = new Spending(config.dataDir, config.anthropic_api_key, config.light_model);
+  intake.tax = tax;
   // Jede neue Mail sofort prüfen (Harvey + Team); Pakete verfolgen
   const parcels = new Parcels(config);
   let masterRef: MasterAgent | undefined;
-  const mailWorker = new MailWorker(config, ha, () => masterRef, () => digest, parcels);
+  const mailWorker = new MailWorker(config, ha, () => masterRef, () => digest, parcels, { orders, trips });
   const communication = new CommunicationAgent(config, async (mail) => {
     hgEvents.emit("mail", mail);
     mailWorker.enqueue(mail);
@@ -196,10 +206,11 @@ async function main() {
   const saveSettings = async (patch: Record<string, unknown>) => { await settingsRef?.update(patch); };
   const banking = new BankSync(config, fints);
   executor.banking = banking;
-  const base = { life, fund, parcels, config, ha, calendar, paperless, actions, finance, intake, shopping, fritz, pc, positions, tv, alpaca, intraday, saveSettings, proactive, banking };
+  const base = { life, orders, trips, tax, spending, fund, parcels, config, ha, calendar, paperless, actions, finance, intake, shopping, fritz, pc, positions, tv, alpaca, intraday, saveSettings, proactive, banking };
   const master = new MasterAgent(config, base);
   masterRef = master;
   startLifeWatch(life, ha, () => masterRef);
+  startHouseholdWatch({ life, orders, trips, tax, spending, banking, ha, master: () => masterRef, digest: () => digest, config });
   const routines = new Routines(config, ha, base, fints);
   routines.intraday = intraday;
   // Fehler der Intraday-Engine sofort melden statt still weiterzulaufen

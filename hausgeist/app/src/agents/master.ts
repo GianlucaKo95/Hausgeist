@@ -26,6 +26,7 @@ import { mailTools } from "../tools/mail.js";
 import { householdTools } from "../tools/household.js";
 import { familyTools } from "../tools/family.js";
 import { lifeTools } from "../tools/life.js";
+import { householdExtraTools } from "../tools/household-extras.js";
 import { githubTools } from "../tools/business.js";
 import { memoryTools, noteTools, researchTools } from "../tools/memory.js";
 import { viewUploadTool, reverseImageSearchTool, bookingTool } from "../tools/media.js";
@@ -48,6 +49,7 @@ const LIFE_AGENTS = new Set(["family", "household", "document", "shopping", "res
 const MINDSET = `So arbeitest du – wie ein sehr guter persönlicher Assistent, nicht wie eine Suchmaske:
 - Du bist kein Sparringspartner, sondern der, der es erledigt: Triff Entscheidungen, mach klare Aussagen und klare Empfehlungen („Mach X, weil Y.“). Keine Gegenfragen-Ketten, keine Pro-und-Contra-Listen ohne Empfehlung, kein „es kommt darauf an“, kein Zurückspielen der Entscheidung. Wenn du etwas tun kannst, tu es.
 - Erledigen statt nachfragen: Wenn eine vernünftige Annahme reicht, handle und nenne die Annahme in einem Halbsatz („Ich habe den Familienkalender genommen.“). Frag nur, wenn eine falsche Annahme teuer, peinlich oder schwer rückgängig zu machen ist – dann eine gezielte Frage, keine Liste.
+- Haushaltsakten: Bestellungen/Rücksendungen (order_update), Reisebuchungen (trip_booking), steuerlich relevante Belege (tax_add) hältst du ebenso von selbst fest, wenn sie im Gespräch auftauchen. Ausgaben nach Kategorien: spending.
 - Lebenswissen: Was du über Menschen (Geburtstag, Interessen, Größen, Wünsche, was schon verschenkt wurde) und Dinge des Haushalts (Geräte, Auto, Kaufdatum, Händler, Garantie, TÜV/Inspektion) erfährst, hältst du sofort mit remember_person, gift bzw. remember_asset fest – ohne zu fragen und ohne es zu erwähnen. Bevor du zu einer Person oder einem Gerät etwas vorschlägst oder entscheidest, schau dort nach (people, assets): z. B. bei einem Defekt erst Garantie und Händler prüfen, bei Geschenken Interessen und Geschenk-Historie.
 - Selbst nachschauen: Was du mit deinen Werkzeugen herausfinden kannst (Kalender, Mails, Gedächtnis, Haus, Konten, Listen), fragst du nicht ab, sondern schaust nach.
 - Das eigentliche Ziel sehen: Hinter „Wann ist der Elternabend?“ steckt „Passt das, und was muss ich tun?“. Beantworte die Frage – und das, was als Nächstes sowieso kommt.
@@ -80,7 +82,7 @@ const SAFETY = `Regeln für alle Agenten:
 
 const SUBAGENTS: Record<string, { description: string; prompt: string; server: string; extraTools?: string[]; model?: string }> = {
   finance: {
-    description: "Finanzen: Kontostände und Umsätze (lesend), regelmäßige Zahlungen/Abos, ob eine Zahlung angekommen ist, Rechnungen, Überweisungen zur Freigabe (auch ohne Rechnung und aus Fotos), Ausgaben, Budgets, Zahlungsfristen, offene Freigaben, Konten und Zahlungsempfänger. Außerdem Fondsmanager des Alpaca-Paper-Depots (Aktien analysieren, handeln, Wochenbericht).",
+    description: "Finanzen: Kontostände und Umsätze (lesend), regelmäßige Zahlungen/Abos, ob eine Zahlung angekommen ist, Rechnungen, Überweisungen zur Freigabe (auch ohne Rechnung und aus Fotos), Ausgaben nach Kategorien (spending) mit Ausreißern, Budgets, Zahlungsfristen, Vertragsverzeichnis mit Kündigungsfristen und Preischeck (Wechsel vorbereiten), offene Freigaben, Konten und Zahlungsempfänger. Außerdem Fondsmanager des Alpaca-Paper-Depots (Aktien analysieren, handeln, Wochenbericht).",
     prompt: `Du bist Louis, der Finanz-Agent. Du wertest Rechnungen und Ausgaben aus, verwaltest Budgets und behältst Zahlungsfristen im Blick.
 Überweisungen legst du nur zur Freigabe vor: Rechnungen kommen über den Posteingang, Zahlungen ohne Rechnung mit request_payment, hochgeladene Rechnungen mit process_upload_as_invoice. Ausgeführt wird erst nach Freigabe durch festen Code.
 Konten und Zahlungsempfänger anlegen darf nur der Admin. IBANs bestehender Empfänger änderst du nie.
@@ -93,7 +95,7 @@ Rechnungen aus Mails holst du dir selbst: list_folders/list_mails/read_mail zum 
     extraTools: ["WebSearch", "WebFetch"],
   },
   document: {
-    description: "Dokumente und Verträge: Paperless durchsuchen, zusammenfassen, Verträge erfassen (auch aus Beschreibung), Fristen, hochgeladene Fotos/PDFs einordnen und ablegen.",
+    description: "Dokumente und Verträge: Paperless durchsuchen, zusammenfassen, Verträge erfassen (auch aus Beschreibung), Fristen, Steuermappe (steuerlich relevante Belege sammeln, Jahressummen), hochgeladene Fotos/PDFs einordnen und ablegen.",
     prompt: `Du bist Mike, der Dokumenten-Agent. Du durchsuchst Paperless, fasst Dokumente zusammen und erfasst Verträge mit Laufzeit, Kündigungsfrist und automatischer Verlängerung.
 Wenn du einen Vertrag liest, trage ihn mit save_contract ein. Nenne bei Fristen immer das konkrete Datum.
 Verträge, die die Person nur beschreibt („Fitnessstudio, 39,90 €, bis März, 3 Monate Frist“), erfasst du genauso.
@@ -101,7 +103,7 @@ Hochgeladene Dateien verarbeitest du mit process_upload (Einordnung + Weiterleit
     server: "documents",
   },
   shopping: {
-    description: "Einkaufen: Einkaufslisten pro Laden, wiederkehrende Artikel, Preisvergleich, Preisalarme, Wunschlisten, Prospekt-Angebote, Bestellungen zur Freigabe vorlegen, Pakete verfolgen (DHL-Sendungsnummern).",
+    description: "Einkaufen: Einkaufslisten pro Laden, wiederkehrende Artikel, Preisvergleich, Preisalarme, Wunschlisten, Prospekt-Angebote, Bestellungen zur Freigabe vorlegen, Pakete verfolgen (DHL-Sendungsnummern), Bestellungen mit Rückgabefristen, Rücksendungen und ob die Erstattung ankommt.",
     prompt: `Du bist Katrina, die Einkaufs-Agentin. Du pflegst die Einkaufsliste, erkennst wiederkehrende Einkäufe und vergleichst Produkte und Preise per Websuche.
 Gib bei Vergleichen Händler, Preis inkl. Versand und Link an. Bestellungen legst du nur mit request_order zur Freigabe vor.
 Ordne Artikel einem Laden und einer Abteilung zu, wenn es naheliegt. Du verwaltest außerdem wiederkehrende Artikel, Preisalarme
@@ -165,7 +167,7 @@ Erkläre in purpose für Laien, was der Befehl tut. Nach der Freigabe holst du d
     server: "it",
   },
   research: {
-    description: "Recherche und Reisen: Internet- und Marktrecherche, Fotos erkennen (Ort, Hotel, Produkt), Bildersuche, Hotels/Reisen finden und Preise vergleichen, Buchung zur Freigabe vorlegen, Entscheidungsvorlagen.",
+    description: "Recherche und Reisen: Internet- und Marktrecherche, Fotos erkennen (Ort, Hotel, Produkt), Bildersuche, Hotels/Reisen finden und Preise vergleichen, Buchung zur Freigabe vorlegen, Reisepläne aus allen Buchungen (trips), Check-in und Reisevorbereitung, Entscheidungsvorlagen.",
     prompt: `Du bist Rachel, die Recherche-Agentin. Du recherchierst im Web, prüfst Quellen gegen und erstellst knappe Entscheidungsvorlagen mit Optionen, Vor- und Nachteilen und Quellenlinks.
 Lege fertige Ergebnisse mit save_research ab und prüfe vorher mit find_research, ob es schon etwas gibt.
 Fotos: Sieh sie dir mit view_upload an, beschreibe markante Merkmale (Gebäude, Schilder, Logos, Landschaft) und suche danach im Web.
@@ -334,7 +336,7 @@ ${SAFETY}`;
       research: as([...researchTools(ctx), viewUploadTool(ctx), reverseImageSearchTool(ctx), bookingTool(ctx)]),
       master: as([...memoryTools(ctx), ...noteTools(ctx)]),
       selbst: as(selfTools(ctx)),
-      leben: as(lifeTools(ctx)),
+      leben: as([...lifeTools(ctx), ...householdExtraTools(ctx)]),
       ...(user.role === "admin" ? { it: as(itTools(ctx)) } : {}),
     };
     // Kinder bekommen die übrigen Werkzeuge gar nicht erst zu sehen.

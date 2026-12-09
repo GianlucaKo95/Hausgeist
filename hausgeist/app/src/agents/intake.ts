@@ -14,6 +14,7 @@ import type { FinanceAgent } from "./finance.js";
 import { logger } from "../core/log.js";
 import { isoDay } from "../core/time.js";
 import { warrantyEnd, type LifeKnowledge } from "../core/life-knowledge.js";
+import type { TaxFolder } from "../core/tax-folder.js";
 
 const log = logger("intake");
 
@@ -40,6 +41,8 @@ export class IntakeAgent {
 
   /** Lebenswissen – gekaufte Geräte landen dort mit Gewährleistung. */
   life?: LifeKnowledge;
+  /** Steuermappe – steuerlich relevante Belege landen dort. */
+  tax?: TaxFolder;
 
   constructor(
     private readonly config: Config,
@@ -95,7 +98,7 @@ export class IntakeAgent {
     this.documents.keep(sha, src.data, src.mime);
     await audit({ agent: "intake", action: "classify", level: 0, result: info.document_type, detail: { file: src.filename, issuer: info.issuer, source: src.source } });
 
-    const things = this.rememberPurchases(info, src);
+    const things = this.rememberPurchases(info, src) + this.rememberTax(info, src);
     switch (info.document_type) {
       case "invoice":
         if (info.needs_payment) {
@@ -122,6 +125,17 @@ export class IntakeAgent {
         await this.file(sha, src, info, ["Posteingang"]);
         return `Abgelegt: ${info.summary}${things}`;
     }
+  }
+
+  /** Steuerlich relevante Belege in die Steuermappe der Person, für die das Dokument ist. */
+  private rememberTax(info: DocumentInfo, src: IntakeSource): string {
+    if (!this.tax || !src.owner || info.tax_category === "keine" || !info.amount_cents) return "";
+    const date = info.invoice_date ?? isoDay(new Date());
+    const r = this.tax.add({
+      user_id: src.owner.id, year: Number(date.slice(0, 4)), category: info.tax_category, issuer: info.issuer, date,
+      amount_cents: info.amount_cents, labor_cents: info.tax_labor_cents ?? null, source: `Beleg ${src.filename}`,
+    });
+    return r.isNew ? " In die Steuermappe gelegt." : "";
   }
 
   /** Gekaufte Geräte & Co. samt Gewährleistung ins Lebenswissen übernehmen. */
