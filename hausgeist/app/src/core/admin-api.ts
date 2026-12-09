@@ -19,13 +19,14 @@ import { detectFromHa } from "./energy-detect.js";
 import { discoverComputers, type WindowsPc } from "../adapters/pc.js";
 import { blzFromIban, type FinTSProvider } from "../adapters/payment.js";
 import type { SettingsStore } from "./settings.js";
-import { isValidIban, normalizeIban, type AppUser } from "./checks.js";
+import { isValidIban, normalizeIban, noticeDeadline, type AppUser } from "./checks.js";
 import { logger } from "./log.js";
 const log = logger("admin");
 import { db, audit, listUsers, invalidateUsers } from "./db.js";
 import { AppleCalendar } from "../adapters/calendar.js";
 import type { HomeAssistant } from "../adapters/homeassistant.js";
 import { activity, startedAt } from "./log.js";
+import { contractExtra, matchRecurring, monthlyOf, removeContractExtra, setContractExtra } from "./contract-extras.js";
 import { spentToday } from "./cost-budget.js";
 import { isHiddenAccount, isRemovedAccount, isRemovedIban, markRemoved, setHiddenAccount, unmarkRemoved } from "./hidden-accounts.js";
 
@@ -226,6 +227,22 @@ const AccountBody = z.object({
   is_default: z.boolean().default(false),
   /** Vom Hausgeist nicht beachten (keine Zahlungen, Umsätze, Kontostände). */
   hidden: z.boolean().optional(),
+});
+
+const ContractBody = z.object({
+  kind: z.enum(["vertrag", "kredit"]).default("vertrag"),
+  title: z.string().min(1).max(120),
+  provider: z.string().min(1).max(120),
+  monthly_cents: z.number().int().nonnegative().nullable().optional(),
+  start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  notice_period_days: z.number().int().min(0).max(3650).nullable().optional(),
+  auto_renew_months: z.number().int().min(0).max(120).nullable().optional(),
+  interest_rate: z.number().min(0).max(50).nullable().optional(),
+  loan_cents: z.number().int().nonnegative().nullable().optional(),
+  remaining_cents: z.number().int().nonnegative().nullable().optional(),
+  /** Schlüssel der regelmäßigen Zahlung; null = keine; weglassen = Louis ordnet zu */
+  recurring_key: z.string().nullable().optional(),
 });
 
 const PayeeBody = z.object({ name: z.string().min(1), iban: z.string(), default_account_id: z.string().uuid().nullable().optional() });
@@ -594,6 +611,58 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
     }
 
     // ── Kontostände und Umsätze (nur lesend) ─────────────────────────────
+    // ── Verträge und Kredite (Admin) ─────────────────────────────────────────
+    const conRoute = route.match(/^contracts(?:\/([0-9a-f-]{36}))?$/);
+    if (conRoute) {
+      requireAdmin(user);
+      if (method === "GET" && !conRoute[1]) {
+        const { data, error } = await db().from("contracts").select("*").order("provider");
+        if (error) throw new HttpError(500, error.message);
+        const recurring = d.banking ? d.banking.recurringFor(user) : [];
+        const taken = new Set<string>();
+        const rows = (data ?? []).map((c) => {
+          let x = contractExtra(c.id);
+          // Louis ordnet zu, was noch nicht zugeordnet ist
+          if (!x.recurring_key) {
+            const m = matchRecurring(c, recurring, taken);
+            if (m) x = setContractExtra(c.id, { recurring_key: m.key, auto_matched: true });
+          }
+          if (x.recurring_key) taken.add(x.recurring_key);
+          const r = recurring.find((y) => y.key === x.recurring_key);
+          return { ...c, ...x, payment: r ? { key: r.key, name: r.name, amount_cents: r.amount_cents, interval: r.interval, last_date: r.last_date, next_date: r.next_date, account: r.account } : null,
+            notice_deadline: noticeDeadline(c.end_date, c.notice_period_days) };
+        });
+        const suggestions = recurring.filter((r) => !taken.has(r.key)).map((r) => ({ key: r.key, name: r.name, amount_cents: r.amount_cents, interval: r.interval, monthly_cents: Math.round(monthlyOf(r)), last_date: r.last_date, next_date: r.next_date, account: r.account }))
+          .sort((a, b) => b.monthly_cents - a.monthly_cents);
+        json(res, 200, { contracts: rows, suggestions });
+        return true;
+      }
+      if (method === "POST" || method === "PUT") {
+        const b = ContractBody.parse(await d.readBody(req));
+        const row = { title: b.title, provider: b.provider, monthly_cents: b.monthly_cents ?? null, start_date: b.start_date ?? null, end_date: b.end_date ?? null,
+          notice_period_days: b.notice_period_days ?? null, auto_renew_months: b.auto_renew_months ?? null, ...(method === "POST" ? { owner_id: user.id } : {}) };
+        const q = conRoute[1] ? db().from("contracts").update(row).eq("id", conRoute[1]).select("id").single() : db().from("contracts").insert(row).select("id").single();
+        const { data: saved, error } = await q;
+        if (error || !saved) throw new HttpError(400, error?.message ?? "Nicht gespeichert");
+        setContractExtra(saved.id, {
+          kind: b.kind, interest_rate: b.interest_rate ?? null, loan_cents: b.loan_cents ?? null, remaining_cents: b.remaining_cents ?? null,
+          remaining_at: b.remaining_cents != null ? new Date().toISOString().slice(0, 10) : null,
+          // Explizit gewählte Zahlung gilt; „automatisch“ (undefined) lässt Louis zuordnen
+          ...(b.recurring_key !== undefined ? { recurring_key: b.recurring_key, auto_matched: false } : {}),
+        });
+        await audit({ agent: "admin", action: "contract_saved", level: 1, result: `${b.provider}: ${b.title}`, user_id: user.id });
+        json(res, 200, { ok: true, id: saved.id });
+        return true;
+      }
+      if (method === "DELETE" && conRoute[1]) {
+        const { error } = await db().from("contracts").delete().eq("id", conRoute[1]);
+        if (error) throw new HttpError(409, "Vertrag kann nicht gelöscht werden.");
+        removeContractExtra(conRoute[1]);
+        json(res, 200, { ok: true });
+        return true;
+      }
+    }
+
     if (route === "status" && method === "GET") {
       requireAdult(user);
       const day = 48 * 3_600_000;

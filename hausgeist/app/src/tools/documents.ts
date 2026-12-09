@@ -1,3 +1,4 @@
+import { contractExtra, setContractExtra } from "../core/contract-extras.js";
 import { isoDay } from "../core/time.js";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
@@ -24,11 +25,29 @@ export function documentTools(ctx: ToolContext) {
       return ok(await ctx.paperless.document(a.id));
     })),
 
-    tool("list_contracts", "Erfasste Verträge mit Laufzeiten und Kündigungsfristen.", {}, safe(async () => {
+    tool("list_contracts", "Erfasste Verträge und Kredite mit Laufzeiten, Kündigungsfristen, zugeordneter regelmäßiger Zahlung und bei Krediten Zins und Restschuld.", {}, safe(async () => {
       requireAdult(ctx);
       const { data, error } = await db().from("contracts").select("*").order("end_date");
       if (error) throw error;
-      return ok((data ?? []).map((c) => ({ ...c, kuendigen_bis: noticeDeadline(c.end_date, c.notice_period_days) })));
+      return ok((data ?? []).map((c) => ({ ...c, ...contractExtra(c.id), kuendigen_bis: noticeDeadline(c.end_date, c.notice_period_days) })));
+    })),
+
+    tool("contract_details", "Bei einem Vertrag Art (vertrag/kredit), Kreditzins, Kreditsumme, Restschuld oder die zugehörige regelmäßige Zahlung (Schlüssel aus recurring_payments) festhalten.", {
+      id: z.string().uuid(),
+      kind: z.enum(["vertrag", "kredit"]).optional(),
+      interest_rate: z.number().min(0).max(50).optional(),
+      loan_eur: z.number().nonnegative().optional(),
+      remaining_eur: z.number().nonnegative().optional(),
+      recurring_key: z.string().optional(),
+    }, safe(async (a) => {
+      requireAdult(ctx);
+      const x = setContractExtra(a.id, {
+        ...(a.kind ? { kind: a.kind } : {}), ...(a.interest_rate != null ? { interest_rate: a.interest_rate } : {}),
+        ...(a.loan_eur != null ? { loan_cents: Math.round(a.loan_eur * 100) } : {}),
+        ...(a.remaining_eur != null ? { remaining_cents: Math.round(a.remaining_eur * 100), remaining_at: new Date().toISOString().slice(0, 10) } : {}),
+        ...(a.recurring_key ? { recurring_key: a.recurring_key, auto_matched: true } : {}),
+      });
+      return ok({ gespeichert: true, ...x });
     })),
 
     tool("save_contract", "Vertrag anlegen oder aktualisieren. Legt die Kündigungsfrist automatisch als Termin an (Stufe 1).", {

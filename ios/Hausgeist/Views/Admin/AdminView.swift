@@ -21,6 +21,7 @@ struct AdminSection: View {
                 }
                 if me.role == "admin" {
                     NavigationLink { AccountsView(me: me) } label: { HGIconLabel(title: "Konten und Empfänger", symbol: "eurosign.bank.building", color: Persona.key("finance").color) }
+                    NavigationLink { ContractsView() } label: { HGIconLabel(title: "Verträge und Kredite", symbol: "doc.text.magnifyingglass", color: Persona.key("finance").color) }
                     NavigationLink { TradingView() } label: { HGIconLabel(title: "Trading (Spielgeld)", symbol: "chart.line.uptrend.xyaxis", color: Persona.key("finance").color) }
                 } else {
                     NavigationLink { AccountsView(me: me) } label: { HGIconLabel(title: "Meine Konten", symbol: "eurosign.bank.building", color: Persona.key("finance").color) }

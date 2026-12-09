@@ -11,6 +11,7 @@ import type { Trips } from "./trips.js";
 import type { TaxFolder } from "./tax-folder.js";
 import type { Spending } from "./spending.js";
 import { counterpartyKey } from "./banking-data.js";
+import { contractExtra } from "./contract-extras.js";
 import { db, listUsers } from "./db.js";
 import { sender } from "./agent-names.js";
 import { backgroundSlot } from "./agent-slots.js";
@@ -124,7 +125,11 @@ export function startHouseholdWatch(d: Deps): void {
       if (days !== 45 && days !== 14) continue;
       const u = (c.owner_id && byId.get(c.owner_id)) || admins[0];
       if (!u || !d.life.once(`frist:${c.id}:${dl}:${days}`)) continue;
-      const text = await agent(u, `Vertrag ${c.provider}`,
+      const x = contractExtra(c.id);
+      const text = x.kind === "kredit" ? await agent(u, `Kredit ${c.provider}`,
+        `Louis, der Kredit „${c.title}“ bei ${c.provider}${x.interest_rate != null ? ` (${x.interest_rate} % Zins)` : ""}${x.remaining_cents != null ? `, Restschuld ${formatEuro(x.remaining_cents)}` : ""} endet am ${de(c.end_date!)}, Frist ${de(dl)}. `
+        + `Prüfe, ob eine Anschlussfinanzierung oder Umschuldung nötig oder günstiger ist (aktuelle Zinsen recherchieren), und bereite die Entscheidung vor. Antworte in höchstens fünf Sätzen mit Empfehlung und was ${u.name} tun muss.`)
+      : await agent(u, `Vertrag ${c.provider}`,
         `Louis, beim Vertrag „${c.title}“ von ${c.provider}${c.monthly_cents ? ` (${formatEuro(c.monthly_cents)} im Monat)` : ""} endet die Kündigungsfrist am ${de(dl)} (Laufzeitende ${de(c.end_date!)}${c.auto_renew_months ? `, sonst Verlängerung um ${c.auto_renew_months} Monate` : ""}). `
         + `Recherchiere vergleichbare aktuelle Angebote. Lohnt ein Wechsel (mindestens 10 % oder 60 € im Jahr günstiger bei gleicher Leistung), bereite Kündigungsschreiben und Wechsel vor (Entwurf, nichts absenden, nichts abschließen). `
         + `Antworte in höchstens fünf Sätzen: Frist, deine klare Empfehlung (kündigen und wechseln / behalten) mit Ersparnis, und was ${u.name} dafür nur noch bestätigen muss.`);
@@ -150,7 +155,7 @@ export function startHouseholdWatch(d: Deps): void {
         }
       }
       // Jährlicher Preischeck: höchstens ein Vertrag pro Woche, ab 15 € im Monat
-      const due = (contracts ?? []).filter((c) => (c.monthly_cents ?? 0) >= 1500).find((c) => d.life.once(`preischeck:${c.id}:${today.slice(0, 4)}`));
+      const due = (contracts ?? []).filter((c) => (c.monthly_cents ?? 0) >= 1500 && contractExtra(c.id).kind !== "kredit").find((c) => d.life.once(`preischeck:${c.id}:${today.slice(0, 4)}`));
       if (due) {
         const u = (due.owner_id && byId.get(due.owner_id)) || admins[0];
         const text = u ? await agent(u, `Preischeck ${due.provider}`,
