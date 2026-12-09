@@ -20,6 +20,7 @@ Expr: {ind:"close"|"open"|"high"|"low"|"volume"} | {ind:"sma"|"ema", period, of?
 /** Intraday-Engine (Alpaca Paper) – nur Admin. */
 export function intradayTools(ctx: ToolContext) {
   const { alpaca, intraday } = ctx;
+  const need = () => { if (!ctx.fund) throw new Error("Fondsmanager nicht aktiv"); return ctx.fund; };
   return [
     tool("intraday_status", "Intraday-Engine: läuft sie, Konto (Paper), offene Positionen, aktive Regel in Worten, offener Vorschlag.", {}, safe(async () => {
       requireAdmin(ctx);
@@ -98,6 +99,20 @@ export function intradayTools(ctx: ToolContext) {
       return ok({ depot: { wert: acc.equity, bar: acc.cash }, positionen: pos.map((p) => ({ wert: p.symbol, stueck: p.qty, einstand: p.avg_entry_price, kurs: p.current_price, gv: p.unrealized_pl, these: s.journal.filter((j) => j.symbol === p.symbol && j.status === "open").at(-1)?.thesis })),
         letzte_trades: s.journal.slice(-10), strategie: s.strategy, lehren: s.lessons.slice(-10), beobachtung: s.watchlist, protokoll: s.log.slice(-6) });
     })),
+
+    // (need) – Fondsmanager oder klare Fehlermeldung
+    tool("fund_set_stop", "Fondsmanager: Stop (und optional Kursziel) für eine bestehende Depot-Position setzen oder ändern (Paper, ersetzt alte Stops/Ziele des Werts).", {
+      symbol: z.string(), stop: z.number().positive(), target: z.number().positive().optional(),
+    }, safe(async (a) => ok(await need().setStop(a.symbol, a.stop, a.target)))),
+
+    tool("fund_journal_entry", "Fondsmanager: Journaleintrag einer offenen Position anlegen oder berichtigen (fehlender Eintrag, Stückzahl weicht vom Depot ab, Ziel/Stop/These nachtragen). Stückzahl/Einstand ohne Angabe aus dem Depot.", {
+      symbol: z.string(), thesis: z.string().min(10).optional(), horizon: z.string().optional(), stop: z.number().positive().optional(), target: z.number().positive().optional(),
+      qty: z.number().positive().optional(), entry: z.number().positive().optional(), note: z.string().optional().describe("z. B. „5 ältere Stück ohne Daten übernommen“"),
+    }, safe(async (a) => ok(await need().journalEntry(a)))),
+
+    tool("fund_update_strategy", "Fondsmanager: Anlagestrategie im Depot ersetzen (vollständiger neuer Text), wenn der Nutzer neue Regeln vorgibt. Begründung angeben.", {
+      strategy: z.string().min(80).max(4000), why: z.string().min(10),
+    }, safe(async (a) => { need().updateStrategy(a.strategy, a.why); return ok("Strategie im Depot aktualisiert"); })),
 
     tool("fund_run_now", "Fondsmanager jetzt arbeiten lassen: 'morgen' (analysieren und handeln), 'mittag' (Check), 'abend' (Rückblick, Lehren, Strategie).", {
       kind: z.enum(["morgen", "mittag", "abend"]).default("morgen"),

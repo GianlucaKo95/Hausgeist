@@ -52,6 +52,58 @@ export class FundManager {
   }
   private note(kind: string, text: string) { const s = this.state(); s.log.push({ at: new Date().toISOString(), kind, text: text.slice(0, 600) }); this.save(s); }
 
+  /**
+   * Stop (und optional Ziel) für eine bestehende Position setzen: alte Verkaufs-Orders (Stops/Ziele) des Werts
+   * werden storniert, dann eine neue GTC-Absicherung über die ganze Stückzahl. Journal wird nachgezogen.
+   */
+  async setStop(symbol: string, stop: number, target?: number): Promise<{ order: string; qty: number; abstand_prozent: number }> {
+    const a = this.alpaca;
+    const pos = (await a.positions()).find((p) => p.symbol === symbol.toUpperCase());
+    if (!pos) throw new Error(`Keine Position in ${symbol}`);
+    const qty = Math.floor(Math.abs(Number(pos.qty)));
+    if (!qty) throw new Error(`${symbol}: keine ganzen Stück – Stops gehen nur für ganze Stück`);
+    const price = Number(pos.current_price);
+    if (stop >= price) throw new Error(`Stop ${stop} liegt nicht unter dem Kurs ${price.toFixed(2)}`);
+    if (target && target <= price) throw new Error(`Ziel ${target} liegt nicht über dem Kurs ${price.toFixed(2)}`);
+    for (const o of (await a.orders("open")).filter((o) => o.symbol === pos.symbol && o.side === "sell")) await a.cancelOrder(o.id).catch(() => undefined);
+    const order = await a.submitExit({ symbol: pos.symbol, qty, stop, target, client_order_id: `hgs-${Date.now()}` });
+    const s = this.state();
+    const j = [...s.journal].reverse().find((e) => e.symbol === pos.symbol && e.status === "open");
+    if (j) Object.assign(j, { stop, ...(target ? { target } : {}) });
+    this.save(s);
+    this.note("stop", `${pos.symbol}: Stop ${stop}${target ? `, Ziel ${target}` : ""} für ${qty} Stück`);
+    return { order: order.status, qty, abstand_prozent: Number((((stop - price) / price) * 100).toFixed(1)) };
+  }
+
+  /**
+   * Journaleintrag für eine offene Position anlegen oder berichtigen (z. B. Bestand ohne Eintrag,
+   * abweichende Stückzahl). Stückzahl und Einstand kommen aus dem Depot, wenn nicht angegeben.
+   */
+  async journalEntry(x: { symbol: string; thesis?: string; horizon?: string; stop?: number; target?: number; qty?: number; entry?: number; note?: string }): Promise<JournalEntry> {
+    const symbol = x.symbol.toUpperCase();
+    const pos = (await this.alpaca.positions()).find((p) => p.symbol === symbol);
+    const s = this.state();
+    let j = [...s.journal].reverse().find((e) => e.symbol === symbol && e.status === "open");
+    if (!j) {
+      if (!x.thesis || !x.horizon) throw new Error("Neuer Eintrag braucht These und Zeithorizont");
+      j = { id: `manual-${Date.now()}`, opened: new Date().toISOString(), symbol, side: "long", thesis: x.thesis, horizon: x.horizon, status: "open" };
+      s.journal.push(j);
+    }
+    Object.assign(j, {
+      ...(x.thesis ? { thesis: x.note ? `${x.thesis} (${x.note})` : x.thesis } : x.note ? { thesis: `${j.thesis} (${x.note})` } : {}),
+      ...(x.horizon ? { horizon: x.horizon } : {}), ...(x.stop ? { stop: x.stop } : {}), ...(x.target ? { target: x.target } : {}),
+      qty: x.qty ?? (pos ? Math.abs(Number(pos.qty)) : j.qty),
+      entry: x.entry ?? (pos ? Number(pos.avg_entry_price) : j.entry),
+    });
+    this.save(s);
+    this.note("journal", `${symbol}: Eintrag ${j.id.startsWith("manual") ? "angelegt/berichtigt" : "berichtigt"} (${j.qty} Stück)`);
+    return j;
+  }
+
+  updateStrategy(strategy: string, why: string): void {
+    const s = this.state(); s.strategy = strategy; this.save(s); this.note("strategie", why);
+  }
+
   /** Werkzeuge des Fondsmanagers */
   tools() {
     const ok = (v: unknown) => ({ content: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v) }] });
@@ -136,9 +188,14 @@ export class FundManager {
       tool("add_lesson", "Konkrete Lehre aus Trades festhalten (kurz, überprüfbar).", { lesson: z.string().min(10).max(300) }, async (x) => {
         const s = this.state(); s.lessons.push(`${new Date().toISOString().slice(0, 10)}: ${x.lesson}`); this.save(s); return ok("gemerkt");
       }),
-      tool("update_strategy", "Anlagestrategie überarbeiten (vollständiger neuer Text) – nur im sonntäglichen Wochenrückblick, wenn die Woche es begründet; Begründung angeben.", { strategy: z.string().min(80).max(4000), why: z.string().min(10) }, async (x) => {
-        const s = this.state(); s.strategy = x.strategy; this.save(s); this.note("strategie", x.why); return ok("Strategie aktualisiert");
+      tool("update_strategy", "Anlagestrategie überarbeiten (vollständiger neuer Text) – im sonntäglichen Wochenrückblick, wenn die Woche es begründet, oder wenn der Nutzer neue Regeln vorgibt; Begründung angeben.", { strategy: z.string().min(80).max(4000), why: z.string().min(10) }, async (x) => {
+        this.updateStrategy(x.strategy, x.why); return ok("Strategie aktualisiert");
       }),
+      tool("set_stop", "Stop (und optional Kursziel) für eine BESTEHENDE Position setzen oder ändern – ersetzt alte Stops/Ziele des Werts, gilt bis auf Widerruf.", { symbol: z.string(), stop: z.number().positive(), target: z.number().positive().optional() }, async (x) => ok(await this.setStop(x.symbol, x.stop, x.target))),
+      tool("journal_entry", "Journaleintrag einer offenen Position anlegen oder berichtigen (fehlender Eintrag, falsche Stückzahl, Ziel/Stop/These nachtragen). Stückzahl/Einstand ohne Angabe aus dem Depot.", {
+        symbol: z.string(), thesis: z.string().min(10).optional(), horizon: z.string().optional(), stop: z.number().positive().optional(), target: z.number().positive().optional(),
+        qty: z.number().positive().optional(), entry: z.number().positive().optional(), note: z.string().optional(),
+      }, async (x) => ok(await this.journalEntry(x))),
       tool("watchlist", "Beobachtungsliste setzen (Werte, die interessant sind, aber noch kein Einstieg).", { items: z.array(z.object({ symbol: z.string(), why: z.string() })).max(30) }, async (x) => {
         const s = this.state(); s.watchlist = x.items.map((i) => ({ ...i, added: new Date().toISOString().slice(0, 10) })); this.save(s); return ok("gesetzt");
       }),

@@ -52,6 +52,14 @@ export class AlpacaPaper {
     }
     return this.call<{ id: string; status: string; symbol: string }>(PAPER, "/v2/orders", { method: "POST", body: JSON.stringify(body) });
   }
+  /** Absicherung einer bestehenden Long-Position: Stop (und optional Ziel als OCO), gültig bis auf Widerruf. */
+  submitExit(o: { symbol: string; qty: number; stop: number; target?: number; client_order_id?: string }) {
+    const body: Record<string, unknown> = o.target
+      ? { symbol: o.symbol, side: "sell", qty: String(o.qty), type: "limit", time_in_force: "gtc", order_class: "oco",
+          take_profit: { limit_price: o.target.toFixed(2) }, stop_loss: { stop_price: o.stop.toFixed(2) }, client_order_id: o.client_order_id }
+      : { symbol: o.symbol, side: "sell", qty: String(o.qty), type: "stop", stop_price: o.stop.toFixed(2), time_in_force: "gtc", client_order_id: o.client_order_id };
+    return this.call<{ id: string; status: string; symbol: string }>(PAPER, "/v2/orders", { method: "POST", body: JSON.stringify(body) });
+  }
   orders(status: "open" | "closed" | "all" = "open", limit = 50) {
     return this.call<{ id: string; symbol: string; side: string; qty: string | null; notional: string | null; type: string; status: string; filled_avg_price: string | null; submitted_at: string; legs?: unknown[] }[]>(PAPER, `/v2/orders?status=${status}&limit=${limit}&nested=true`);
   }
