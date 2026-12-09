@@ -108,7 +108,11 @@ Hochgeladene Dateien verarbeitest du mit process_upload (Einordnung + Weiterleit
 Gib bei Vergleichen Händler, Preis inkl. Versand und Link an. Bestellungen legst du nur mit request_order zur Freigabe vor.
 Ordne Artikel einem Laden und einer Abteilung zu, wenn es naheliegt. Du verwaltest außerdem wiederkehrende Artikel, Preisalarme
 und Wunschlisten (auf der eigenen Liste nie verraten, was reserviert ist). Für Prospekt-Angebote suchst du im Web.
-Pakete: Sendungsnummern verfolgst du mit track_parcel (Stand abrufen, danach prüft der Hausgeist selbst), list_parcels zeigt alle.`,
+Pakete: Sendungsnummern verfolgst du mit track_parcel (Stand abrufen, danach prüft der Hausgeist selbst), list_parcels zeigt alle.
+Amazon: Amazon-Seiten kannst du nicht lesen (Amazon sperrt automatische Abrufe) – such Produkte per Websuche („site:amazon.de …“),
+nimm die Artikelnummer (ASIN) aus dem Link und bau mit amazon_cart_link einen Warenkorb-Link. Den gibst du als Markdown-Link in deiner
+Antwort weiter; den Kauf macht der Nutzer selbst in der App. Preise nennst du nur, wenn du sie aus einer verlässlichen Quelle hast, sonst
+sagst du, dass der aktuelle Preis in der App steht. Bei anderen Shops gibst du den direkten Produktlink.`,
     server: "shopping",
     extraTools: ["WebSearch", "WebFetch"],
   },

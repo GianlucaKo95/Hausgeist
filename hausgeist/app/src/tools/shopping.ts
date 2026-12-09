@@ -5,8 +5,31 @@ import { db } from "../core/db.js";
 import { formatEuro } from "../core/checks.js";
 import { ok, safe, requireAdult, findUser, type ToolContext } from "./context.js";
 
+/** Amazon-Artikelnummer (ASIN) aus Link oder direkt. */
+export function asinOf(v: string): string | null {
+  const t = v.trim();
+  if (/^[A-Z0-9]{10}$/i.test(t)) return t.toUpperCase();
+  const m = t.match(/\/(?:dp|gp\/product|gp\/aw\/d|exec\/obidos\/asin)\/([A-Z0-9]{10})(?:[/?#]|$)/i);
+  return m ? m[1].toUpperCase() : null;
+}
+
+/** Offizieller Warenkorb-Link von Amazon („Add to Cart“-Formular): öffnet App/Seite mit den Artikeln im Korb. */
+export function amazonCartLink(items: { asin: string; qty: number }[], domain = "amazon.de"): string {
+  const q = items.map((it, i) => `ASIN.${i + 1}=${encodeURIComponent(it.asin)}&Quantity.${i + 1}=${Math.max(1, Math.floor(it.qty))}`).join("&");
+  return `https://www.${domain}/gp/aws/cart/add.html?${q}`;
+}
+
 export function shoppingTools(ctx: ToolContext) {
   return [
+    tool("amazon_cart_link", "Warenkorb-Link für Amazon bauen: öffnet die Amazon-App mit den Artikeln im Warenkorb – der Nutzer muss nur noch kaufen. Artikel als ASIN oder Amazon-Link (ASIN findest du per Websuche, z. B. „site:amazon.de Dyson V15 Filter“). Amazon-Seiten selbst kannst du nicht lesen.", {
+      items: z.array(z.object({ item: z.string().min(5).describe("ASIN oder Amazon-Link"), qty: z.number().int().min(1).max(20).default(1), name: z.string().optional() })).min(1).max(20),
+    }, safe(async (a) => {
+      const parsed = a.items.map((it) => ({ asin: asinOf(it.item), qty: it.qty, name: it.name ?? it.item }));
+      const bad = parsed.filter((p) => !p.asin).map((p) => p.name);
+      if (bad.length) throw new Error(`Keine Amazon-Artikelnummer erkannt: ${bad.join(", ")}`);
+      const link = amazonCartLink(parsed.map((p) => ({ asin: p.asin!, qty: p.qty })));
+      return ok({ link, markdown: `[In den Amazon-Warenkorb](${link})`, hinweis: "Den Markdown-Link in die Antwort übernehmen – der Nutzer tippt darauf und kauft in der Amazon-App." });
+    })),
     // ── Pakete ─────────────────────────────────────────────────────────────
     tool("track_parcel", "DHL-/Deutsche-Post-Sendung verfolgen: Sendungsnummer merken und aktuellen Stand abrufen. Der Hausgeist prüft danach selbst regelmäßig und meldet sich nur, wenn etwas zu tun ist (Abholung, Problem); die Zustellung steht im Wrap-up.", {
       number: z.string().min(8).max(40).describe("Sendungsnummer"),
