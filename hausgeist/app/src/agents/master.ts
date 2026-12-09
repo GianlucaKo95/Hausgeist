@@ -198,7 +198,7 @@ function nowBerlin(): string {
 }
 
 /** Sprachchat: Antwort vorlesbar formulieren und Text schon während des Schreibens liefern. */
-export interface ChatOptions { /** Agent, mit dem das Gespräch gerade läuft (bleibt Absender, solange niemand anderes angesprochen wird) */ speaker?: string; voice?: boolean; onText?: (delta: string) => void; onAgent?: (name: string) => void; origin?: ActionOrigin }
+export interface ChatOptions { /** Agent, mit dem das Gespräch gerade läuft (bleibt Absender, solange niemand anderes angesprochen wird) */ speaker?: string; voice?: boolean; onText?: (delta: string) => void; onAgent?: (name: string) => void; origin?: ActionOrigin; /** intern: Fachagent als Hauptagent */ lead?: string }
 
 export interface ChatSession {
   id?: string | null;
@@ -295,7 +295,17 @@ ${SAFETY}`;
     // Direkt angesprochener Agent („Katrina, wo ist mein Paket?“): er antwortet – in der App als Absender, im Text in der Ich-Form
     const named = addressedAgent(message);
     const addressed = named ?? (opts.speaker && SUBAGENTS[opts.speaker] ? opts.speaker : null);
-    if (addressed && addressed !== "koordinator" && SUBAGENTS[addressed]) {
+    // Läuft das Gespräch mit einem Fachagenten, antwortet ER selbst als Hauptagent (eigene Werkzeuge + andere
+    // Agenten über das Agent-Werkzeug). Früher reichte Harvey die Aufgabe weiter und schrieb die Antwort um –
+    // daraus wurde regelmäßig „Louis hat … und ich auch nicht“ in der dritten Person.
+    const leadKey = this.config.lean_master !== false && addressed && addressed !== "koordinator" && SUBAGENTS[addressed] ? addressed : null;
+    if (leadKey) {
+      const p = AGENT_PERSONAS[leadKey];
+      message = `[${named ? `Der Nutzer spricht dich (${p.name}) direkt an.` : `Das Gespräch läuft mit dir (${p.name}).`} Antworte selbst in der Ich-Form.]\n${message}`;
+      const outer = opts.onAgent;
+      outer?.(leadKey);
+      opts = { ...opts, lead: leadKey, onAgent: () => { /* Absender bleibt der angesprochene Agent */ } };
+    } else if (addressed && addressed !== "koordinator" && SUBAGENTS[addressed]) {
       const p = AGENT_PERSONAS[addressed];
       message = `[${named ? `Der Nutzer spricht ${p.name} (${p.role}) direkt an.` : `Das Gespräch läuft mit ${p.name} (${p.role}) – ${p.name} antwortet weiter, auch wenn das Thema sich etwas verschiebt.`} Die Antwort erscheint als Nachricht von ${p.name}: schreib sie in ${p.name}s Ich-Form und Sprechweise (${p.voice}), nicht als Harvey und nicht über ${p.name} in der dritten Person. Übergib die Aufgabe mit dem Agent-Werkzeug an ${p.name} (subagent_type „${addressed}“) – beantworte sie nicht selbst aus dem Stand. ${p.name} ist aber nur die Stimme, nicht die Grenze: hol zusätzlich alle Agenten und Werkzeuge dazu, die die Aufgabe braucht (z. B. Donna, um eine Mail oder ihren Anhang zu holen). Nie antworten, dass ein Werkzeug fehlt, wenn ein anderer Agent es hat.]\n${message}`;
       const outer = opts.onAgent;
@@ -411,10 +421,22 @@ ${SAFETY}`;
         model: mainModel,
       };
     }
+    // Fachagent als Hauptagent: sein Auftrag, seine Werkzeuge, dazu Weitergabe an Kollegen, Notizen/Termine (master)
+    const lead = opts.lead && agents[opts.lead] ? opts.lead : null;
+    if (lead) {
+      const def = agents[lead];
+      (agents as Record<string, unknown>).lead = {
+        description: "Hauptagent dieses Gesprächs – nicht als Unteragent aufrufen.",
+        prompt: def.prompt.replace(/Dein Ergebnis geht an Harvey, den Koordinator:[^\n]*/,
+          `Du antwortest ${user.name} direkt im Chat – immer in der Ich-Form, nie über dich in der dritten Person, nie „Harvey“ oder „der Finanz-Agent“ als Erzähler. Was du selbst mit deinen Werkzeugen kannst, erledigst du sofort. Brauchst du Fähigkeiten eines Kollegen (Mail holen, Recherche, Kalender …), setzt du ihn mit dem Agent-Werkzeug ein und berichtest das Ergebnis selbst. Verweise nie auf einen „Entwickler“ oder „Folgeauftrag“, solange ein Werkzeug die Aufgabe erledigen kann.`),
+        tools: ["Agent", "WebSearch", "WebFetch", ...(def.tools ?? []), ...names("master").filter((n) => !(def.tools ?? []).includes(n))],
+        model: mainModel,
+      };
+    }
     const q = query({
       prompt,
       options: {
-        ...(lean ? { agent: "harvey" } : {}),
+        ...(lead ? { agent: "lead" } : lean ? { agent: "harvey" } : {}),
         // Der Verteiler leitet weiter und formuliert – dafür reicht das günstige Modell
         // Selbst geschriebene Nachrichten: großes Modell (zuverlässiger beim Delegieren); Hintergrund und
         // überschrittenes Tagesbudget: kleines Modell
