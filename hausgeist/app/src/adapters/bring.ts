@@ -97,11 +97,21 @@ export class BringClient {
   }
 
   async items(listUuid: string, includeDone = false): Promise<BringEntry[]> {
-    const r = await this.call<{ items?: { purchase?: { uuid: string; itemId: string; specification?: string }[]; recently?: { uuid: string; itemId: string; specification?: string }[] } }>(
-      "GET", `/v2/bringlists/${listUuid}`);
-    const open = (r.items?.purchase ?? []).map((i) => ({ uuid: i.uuid, name: i.itemId, spec: i.specification ?? "", done: false }));
-    const done = includeDone ? (r.items?.recently ?? []).map((i) => ({ uuid: i.uuid, name: i.itemId, spec: i.specification ?? "", done: true })) : [];
-    return [...open, ...done];
+    // Bring! liefert je nach Konto/Server zwei Formen: neu `{items:{purchase,recently}}`,
+    // alt `{purchase,recently}` mit `name` statt `itemId`. Beide lesen; ist v2 leer, v1 gegenprüfen.
+    let { open, done } = parseItems(await this.call<unknown>("GET", `/v2/bringlists/${listUuid}`));
+    if (!open.length) {
+      const v1 = await this.call<unknown>("GET", `/bringlists/${listUuid}`).then(parseItems).catch(() => null);
+      if (v1 && v1.open.length) ({ open, done } = v1);
+    }
+    return includeDone ? [...open, ...done] : open;
+  }
+
+  /** Diagnose: welche Felder liefert Bring! für diese Liste (ohne Inhalte). */
+  async shape(listUuid: string): Promise<string> {
+    const r = await this.call<Record<string, unknown>>("GET", `/v2/bringlists/${listUuid}`).catch((e) => ({ fehler: String(e) }));
+    const it = (r as { items?: Record<string, unknown> }).items;
+    return `Felder: ${Object.keys(r ?? {}).join(", ")}${it && typeof it === "object" ? ` · items: ${Object.keys(it).join(", ")}` : ""}`;
   }
 
   private async change(listUuid: string, op: "TO_PURCHASE" | "TO_RECENTLY" | "REMOVE", name: string, spec = "", uuid = ""): Promise<void> {
@@ -127,4 +137,14 @@ export class BringClient {
       arguments: [], listNotificationType: "CHANGED_LIST", senderPublicUserUuid: s.publicUuid ?? "",
     });
   }
+}
+
+type RawItem = { uuid?: string; itemId?: string; name?: string; specification?: string };
+/** Bring!-Antwort in offene und erledigte Einträge zerlegen, egal welche Form. */
+export function parseItems(r: unknown): { open: BringEntry[]; done: BringEntry[] } {
+  const o = (r ?? {}) as { items?: { purchase?: RawItem[]; recently?: RawItem[] }; purchase?: RawItem[]; recently?: RawItem[] };
+  const map = (xs: RawItem[] | undefined, d: boolean): BringEntry[] =>
+    (Array.isArray(xs) ? xs : []).filter((i) => i.itemId || i.name)
+      .map((i) => ({ uuid: i.uuid ?? "", name: (i.itemId ?? i.name)!, spec: i.specification ?? "", done: d }));
+  return { open: map(o.items?.purchase ?? o.purchase, false), done: map(o.items?.recently ?? o.recently, true) };
 }

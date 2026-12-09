@@ -116,7 +116,10 @@ export class ShoppingList {
       // Alle Listen des verbundenen Bring!-Kontos mit Anzahl offener Artikel – zeigt sofort, ob die geteilte Liste fehlt
       try {
         const api = await this.bring.lists();
-        const counts = await Promise.all(api.map(async (l) => `${l.name} (${(await this.bring!.items(l.listUuid).catch(() => [])).length} offen)`));
+        const counts = await Promise.all(api.map(async (l) => {
+        const n = (await this.bring!.items(l.listUuid).catch(() => [])).length;
+        return `${l.name} (${n} offen${n ? "" : `; ${await this.bring!.shape(l.listUuid)}`})`;
+      }));
         const mail = this.config.bring.email.replace(/^(.{2}).*(@.*)$/, "$1…$2");
         return [`Bring!-Konto ${mail} sieht: ${counts.join(", ") || "keine Listen"}`, ...lists.map((l) => `gelesen: ${l.name} (${l.list_uuid ? "Bring!-API" : l.entity_id ?? "?"})`),
           "Fehlt die Liste mit den Einträgen, ist sie nicht mit diesem Bring!-Konto geteilt: in der Bring!-App die Liste mit dieser E-Mail teilen."];

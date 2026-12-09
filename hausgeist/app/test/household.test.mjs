@@ -63,3 +63,13 @@ test("Ausgaben: Kategorien, eigene Umbuchungen zählen nicht, Ausreißer", () =>
   sp.setCategory("amazon", "Haushalt und Einrichtung");
   assert.equal(sp.categoryOf(tx("x", "2026-11-01", -100, "Amazon EU")), "Haushalt und Einrichtung");
 });
+
+test("Bring!: beide Antwortformen werden gelesen", async () => {
+  const { parseItems } = await import("../dist/adapters/bring.js");
+  const neu = parseItems({ items: { purchase: [{ uuid: "a", itemId: "Bananen" }], recently: [] } });
+  const alt = parseItems({ uuid: "x", purchase: [{ name: "Zucchini", specification: "2x" }], recently: [{ name: "Milch" }] });
+  assert.equal(neu.open[0].name, "Bananen");
+  assert.equal(alt.open[0].name, "Zucchini");
+  assert.equal(alt.open[0].spec, "2x");
+  assert.equal(alt.done[0].name, "Milch");
+});
