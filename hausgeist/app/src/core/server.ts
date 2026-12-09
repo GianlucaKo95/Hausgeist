@@ -185,6 +185,18 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
           if (closed && cmd) { tv.result(dev, cmd.id, undefined, "Verbindung zum Fernseher abgebrochen"); return; }
           return cmd ? json(res, 200, cmd) : json(res, 200, { id: null, name: dev.name });
         }
+        // Sleep-Timer abgelaufen: das hinterlegte Gerät (Beamer, Steckdose …) ausschalten
+        if (req.method === "POST" && tvPath === "/event") {
+          const b = await readBody(req);
+          if (b.type !== "sleep") return json(res, 200, { ok: false });
+          if (!dev.offEntity) return json(res, 200, { ok: false, reason: "Kein Gerät zum Ausschalten hinterlegt" });
+          try {
+            await ha.callService(dev.offEntity.split(".")[0], "turn_off", { entity_id: dev.offEntity });
+            return json(res, 200, { ok: true, off: dev.offEntity });
+          } catch (e) {
+            return json(res, 200, { ok: false, reason: (e as Error).message });
+          }
+        }
         if (req.method === "POST" && tvPath === "/result") {
           const b = await readBody(req, 200_000);
           tv.result(dev, String(b.id ?? ""), b.result, typeof b.error === "string" ? b.error : undefined);
@@ -560,7 +572,12 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
           }
           const m = rest.match(/^\/([\w-]{36})$/);
           if (m && req.method === "DELETE") { it.tv.remove(m[1]); return json(res, 200, { ok: true }); }
-          if (m && req.method === "PUT") { const b = await readBody(req); it.tv.rename(m[1], String(b.name ?? "")); return json(res, 200, { ok: true }); }
+          if (m && req.method === "PUT") {
+            const b = await readBody(req);
+            if (typeof b.name === "string") it.tv.rename(m[1], b.name);
+            if ("off_entity" in b) it.tv.setOffEntity(m[1], typeof b.off_entity === "string" ? b.off_entity : null);
+            return json(res, 200, { ok: true });
+          }
         } catch (e) { return json(res, 400, { error: (e as Error).message }); }
         return json(res, 404, { error: "Unbekannt" });
       }

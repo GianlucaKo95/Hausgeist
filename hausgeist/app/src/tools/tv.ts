@@ -16,7 +16,7 @@ export function tvTools(ctx: ToolContext) {
   };
 
   return [
-    tool("tv_list", "Gekoppelte Fernseher (Couchpotato) und ob sie gerade an sind.", {}, safe(async () => ok(ctx.tv.list().map((d) => ({ name: d.name, an: d.online, modell: d.model }))))),
+    tool("tv_list", "Gekoppelte Fernseher (Couchpotato) und ob sie gerade an sind.", {}, safe(async () => ok(ctx.tv.list().map((d) => ({ name: d.name, an: d.online, modell: d.model, beim_sleep_timer_aus: d.offEntity ?? null }))))),
 
     tool("tv_state", "Was gerade auf dem Fernseher läuft (Titel, Position, Pause, Live/Film/Serie, aktives Profil).", { tv: tvArg },
       safe(async (a) => ok(await send(a.tv, "state")))),
@@ -57,6 +57,16 @@ Ob die App den Suchbegriff übernimmt, hängt von der App ab – das Ergebnis sa
       for (let i = 0; i < a.times; i++) last = await send(a.tv, "key", { k: a.key });
       return ok(last);
     })),
+
+    ...(kid ? [] : [tool("tv_sleep_off", `Was ausgeschaltet wird, wenn am Fernseher der Sleep-Timer abläuft – z. B. der Beamer
+oder seine Steckdose. entity_id aus list_entities (media_player.…, switch.…, remote.…); leer lassen = nichts mehr ausschalten.`, {
+      tv: tvArg,
+      entity_id: z.string().optional(),
+    }, safe(async (a) => {
+      const dev = ctx.tv.find(a.tv);
+      const d = ctx.tv.setOffEntity(dev.id, a.entity_id ?? null);
+      return ok({ fernseher: d.name, beim_sleep_timer_aus: d.offEntity ?? "nichts" });
+    }))]),
 
     tool("tv_message", "Kurze Nachricht auf dem Fernseher einblenden („Essen ist fertig!“).", {
       tv: tvArg,

@@ -6,7 +6,7 @@ import { logger } from "./log.js";
 const log = logger("tv");
 
 /** Ein gekoppelter Fernseher (Couchpotato auf Fire TV, Beamer …). Der Schlüssel liegt nur gehasht auf dem Pi. */
-export interface TvDevice { id: string; name: string; model: string; tokenHash: string; pairedAt: string; lastSeen?: string }
+export interface TvDevice { id: string; name: string; model: string; tokenHash: string; pairedAt: string; lastSeen?: string; offEntity?: string }
 interface Pairing { id: string; code: string; name: string; model: string; until: number; token?: string; tries: number }
 interface Pending { id: string; cmd: string; args: Record<string, unknown>; resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
 
@@ -89,6 +89,17 @@ export class TvHub {
     if (!d) throw new Error("Fernseher nicht gefunden");
     d.name = name.trim().slice(0, 40) || d.name;
     this.save();
+  }
+
+  /** Was ausgeschaltet wird, wenn der Sleep-Timer dieses Fernsehers abläuft (z. B. media_player.beamer); leer = nichts. */
+  setOffEntity(id: string, entity: string | null): TvDevice {
+    const d = this.devices.find((x) => x.id === id);
+    if (!d) throw new Error("Fernseher nicht gefunden");
+    const e = entity?.trim();
+    if (e && !/^[a-z_]+\.[a-z0-9_]+$/.test(e)) throw new Error(`„${e}“ ist keine Home-Assistant-Entität (z. B. media_player.beamer)`);
+    if (e) d.offEntity = e; else delete d.offEntity;
+    this.save();
+    return d;
   }
 
   // ---------------- Fernseher-Seite ----------------
