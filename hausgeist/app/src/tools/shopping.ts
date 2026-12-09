@@ -100,7 +100,11 @@ export function shoppingTools(ctx: ToolContext) {
     tool("shopping_list", "Einkaufsliste (Lebensmittel & Co. kommen live aus Bring!), optional nur für einen Laden oder eine Bring!-Liste.", {
       store: z.string().optional(),
       include_done: z.boolean().default(false),
-    }, safe(async (a) => ok(await ctx.shopping.list(a.store, a.include_done)))),
+    }, safe(async (a) => {
+      const items = await ctx.shopping.list(a.store, a.include_done);
+      // Leer? Dann sagen, welche Listen gelesen wurden – nicht einfach „leer“ behaupten
+      return ok(items.length ? items : { leer: true, gelesen: await ctx.shopping.sources(), hinweis: "Wenn der Nutzer in der Bring!-App Einträge sieht, passt die Verbindung nicht – das so sagen, nicht behaupten, die Liste sei leer." });
+    })),
 
     tool("add_to_list", "Artikel auf die Einkaufsliste setzen (auch für Kinder). Lebensmittel und Drogerie gehen automatisch in Bring!. Laden nur angeben, wenn der Nutzer einen nennt; Menge als quantity (z. B. „2 Liter“). Artikelnamen kurz und im Singular wie in Bring! (z. B. „Milch“, „Bananen“).", {
       items: z.array(z.object({

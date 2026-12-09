@@ -54,8 +54,32 @@ const listKey = (l: BringList) => l.list_uuid ?? l.entity_id ?? "";
 export class ShoppingList {
   constructor(private readonly config: Config, private readonly ha: HomeAssistant, private readonly bring?: BringClient) {}
 
-  private get lists(): BringList[] {
-    return this.config.bring_lists ?? [];
+  private discovered: { at: number; lists: { listUuid: string; name: string }[] } | null = null;
+
+  /**
+   * Bring!-Listen: die eingestellten – und wenn ein Bring!-Konto verbunden ist, direkt über die Bring!-API.
+   * Eingestellte Listen ohne UUID werden per Name der echten Liste zugeordnet (Home-Assistant-Einträge
+   * lieferten teils leere Listen). Ist nichts eingestellt, gelten alle Listen des Kontos („Zuhause“ als Standard).
+   */
+  private async lists(): Promise<BringList[]> {
+    const configured = this.config.bring_lists ?? [];
+    if (!this.bring?.enabled) return configured;
+    try {
+      if (!this.discovered || Date.now() - this.discovered.at > 10 * 60_000) this.discovered = { at: Date.now(), lists: await this.bring.lists() };
+    } catch (e) {
+      log.warn(`Bring!-Listen nicht abrufbar: ${e instanceof Error ? e.message : e}`);
+      return configured;
+    }
+    const api = this.discovered.lists;
+    if (!configured.length) {
+      const def = api.find((l) => /zuhause|einkauf/i.test(l.name)) ?? api[0];
+      return api.map((l) => ({ name: l.name, list_uuid: l.listUuid, stores: [], default: l === def } as unknown as BringList));
+    }
+    return configured.map((c) => {
+      if (c.list_uuid) return c;
+      const m = api.find((l) => l.name.trim().toLowerCase() === c.name.trim().toLowerCase()) ?? (api.length === 1 ? api[0] : undefined);
+      return m ? ({ ...c, list_uuid: m.listUuid } as BringList) : c;
+    });
   }
 
   private async bringItems(list: BringList, includeDone: boolean): Promise<ListItem[]> {
@@ -82,10 +106,18 @@ export class ShoppingList {
     }));
   }
 
+  /** Woher die Liste kommt – damit eine leere Liste erklärbar ist. */
+  async sources(): Promise<string[]> {
+    const lists = await this.lists();
+    if (!lists.length) return [this.bring?.enabled ? "Bring!-Konto verbunden, aber keine Liste gefunden" : "kein Bring!-Konto verbunden – nur die Hausgeist-Liste"];
+    return lists.map((l) => `${l.name}: ${l.list_uuid && this.bring?.enabled ? "Bring!-API" : l.entity_id ? `Home Assistant ${l.entity_id}` : "nicht verbunden"}`);
+  }
+
   async list(store?: string, includeDone = false): Promise<ListItem[]> {
     const out: ListItem[] = [];
-    const target = store ? bringListFor(this.lists, store) : undefined;
-    const bringLists = store ? (target ? [target] : []) : this.lists;
+    const lists = await this.lists();
+    const target = store ? bringListFor(lists, store) : undefined;
+    const bringLists = store ? (target ? [target] : []) : lists;
     for (const l of bringLists) {
       try {
         out.push(...(await this.bringItems(l, includeDone)));
@@ -111,8 +143,9 @@ export class ShoppingList {
   async add(items: NewItem[], addedBy?: string): Promise<{ bring: number; own: number }> {
     const own: NewItem[] = [];
     let bring = 0;
+    const lists = await this.lists();
     for (const i of items) {
-      const list = bringListFor(this.lists, i.store);
+      const list = bringListFor(lists, i.store);
       if (!list) { own.push(i); continue; }
       const open = await this.bringItems(list, false).catch(() => []);
       if (open.some((o) => norm(o.item) === norm(i.item))) continue; // steht schon drauf
@@ -139,7 +172,7 @@ export class ShoppingList {
     for (const id of ids) {
       const b = parseBringId(id);
       if (!b) { own.push(id); continue; }
-      const list = this.lists.find((l) => listKey(l) === b.entity);
+      const list = (await this.lists()).find((l) => listKey(l) === b.entity);
       if (!list) throw new Error(`${b.entity} ist keine eingerichtete Bring!-Liste.`);
       if (list.list_uuid && this.bring) {
         const [uuid, name] = b.uid.split("|");
@@ -156,7 +189,7 @@ export class ShoppingList {
 
   /** Steht der Artikel schon offen auf der passenden Liste? */
   async isOpen(item: string, store?: string | null): Promise<boolean> {
-    const list = bringListFor(this.lists, store);
+    const list = bringListFor(await this.lists(), store);
     if (list) return (await this.bringItems(list, false)).some((o) => norm(o.item) === norm(item));
     const { data } = await db().from("shopping_lists").select("id").eq("done", false).ilike("item", item).limit(1);
     return Boolean(data?.length);
