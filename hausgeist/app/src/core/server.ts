@@ -416,7 +416,7 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
         const wait = Math.min(Number(new URL(req.url ?? "/", "http://x").searchParams.get("wait") ?? 0) || 0, 25) * 1000;
         const job = await jobs.wait(jobMatch[1], user.id, wait);
         if (!job) return json(res, 404, { error: "Auftrag unbekannt (Hausgeist wurde evtl. neu gestartet)" });
-        return json(res, 200, { status: job.status, reply: job.reply ?? null, error: job.error ?? null, agents: job.agents ?? [] });
+        return json(res, 200, { status: job.status, reply: job.reply ?? null, error: job.error ?? null, agents: job.agents ?? [], at: job.finished ? new Date(job.finished).toISOString() : null });
       }
       // Sprachchat: Antwort als Ereignisstrom (Server-Sent Events) – Text, sobald er entsteht
       const sm = path.match(/\/api\/chat\/jobs\/([\w-]{36})\/stream$/);

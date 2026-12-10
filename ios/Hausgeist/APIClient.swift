@@ -104,7 +104,7 @@ struct APIClient {
         return (r.reply, r.job_id, r.agents ?? [], r.merged == true ? r.conversation_id : nil)
     }
 
-    struct ChatJobStatus: Decodable { let status: String; let reply: String?; let error: String?; let agents: [String]? }
+    struct ChatJobStatus: Decodable { let status: String; let reply: String?; let error: String?; let agents: [String]?; var at: String? = nil }
 
     func chatJob(_ id: String, wait: Int) async throws -> ChatJobStatus {
         try await request("api/chat/jobs/\(id)?wait=\(wait)")
@@ -202,20 +202,20 @@ struct APIClient {
     }
 
     static func cachedMessages(_ id: String) -> [ChatMessage]? {
-        struct M: Decodable { let sender: String; let text: String }
+        struct M: Decodable { let sender: String; let text: String; var created_at: String? = nil }
         struct R: Decodable { let messages: [M]; let category: String? }
         guard let r = ResponseCache.get("api/conversations/\(id)", as: R.self) else { return nil }
         let agent = Persona.from(category: r.category).key
-        return r.messages.map { ChatMessage(sender: ChatMessage.Sender(rawValue: $0.sender) ?? .ghost, text: $0.text, agent: agent) }
+        return r.messages.map { ChatMessage(sender: ChatMessage.Sender(rawValue: $0.sender) ?? .ghost, text: $0.text, agent: agent, date: ChatTime.parse($0.created_at)) }
     }
 
     func conversationMessages(_ id: String) async throws -> [ChatMessage] {
         if AppConfig.isDemo { return DemoData.chat }
-        struct M: Decodable { let sender: String; let text: String }
+        struct M: Decodable { let sender: String; let text: String; var created_at: String? = nil }
         struct R: Decodable { let messages: [M]; let category: String? }
         let r: R = try await request("api/conversations/\(id)")
         let agent = Persona.from(category: r.category).key
-        return r.messages.map { ChatMessage(sender: ChatMessage.Sender(rawValue: $0.sender) ?? .ghost, text: $0.text, agent: agent) }
+        return r.messages.map { ChatMessage(sender: ChatMessage.Sender(rawValue: $0.sender) ?? .ghost, text: $0.text, agent: agent, date: ChatTime.parse($0.created_at)) }
     }
 
     func openConversation(_ id: String) async throws {

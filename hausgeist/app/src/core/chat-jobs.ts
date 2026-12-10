@@ -9,6 +9,8 @@ export interface ChatJob {
   reply?: string;
   error?: string;
   created: number;
+  /** Zeitpunkt, an dem die Antwort fertig war (ms) */
+  finished?: number;
   delivered: boolean;
   notified: boolean;
   /** Bisher gestreamter Antworttext (Sprachchat liest ab dem ersten Satz vor). */
@@ -37,8 +39,8 @@ export class ChatJobs {
     const job: ChatJob = { id: randomUUID(), userId, status: "running", created: Date.now(), delivered: false, notified: false, text: "", agents };
     this.jobs.set(job.id, job);
     work.then(
-      (reply) => { job.status = "done"; job.reply = reply; },
-      (e) => { job.status = "error"; job.error = e instanceof Error ? e.message : String(e); },
+      (reply) => { job.status = "done"; job.reply = reply; job.finished = Date.now(); },
+      (e) => { job.finished = Date.now(); job.status = "error"; job.error = e instanceof Error ? e.message : String(e); },
     ).finally(() => {
       const st = this.streams.get(job.id);
       this.streams.delete(job.id);

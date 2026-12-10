@@ -10,6 +10,47 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     let text: String
     /// Agent, der die Antwort hauptsächlich bearbeitet hat (Schlüssel wie „finance“)
     var agent: String? = nil
+    /// Zeitpunkt der Nachricht (ältere gespeicherte Nachrichten haben keinen)
+    var date: Date? = Date()
+}
+
+/// Zeitangaben im Chat wie bei iMessage
+enum ChatTime {
+    private static func f(_ format: String) -> DateFormatter {
+        let d = DateFormatter(); d.locale = Locale(identifier: "de_DE"); d.dateFormat = format; return d
+    }
+    private static let time = f("HH:mm"), weekday = f("EEEE"), day = f("EEE, d. MMM"), full = f("EEE, d. MMM yyyy, HH:mm")
+
+    /// „Heute 08:02“, „Gestern 21:15“, „Montag 14:30“, „Mo., 7. Dez. 14:30“
+    static func separator(_ d: Date) -> String {
+        let cal = Calendar.current
+        let t = time.string(from: d)
+        if cal.isDateInToday(d) { return "Heute \(t)" }
+        if cal.isDateInYesterday(d) { return "Gestern \(t)" }
+        if let days = cal.dateComponents([.day], from: cal.startOfDay(for: d), to: cal.startOfDay(for: Date())).day, days < 7 { return "\(weekday.string(from: d)) \(t)" }
+        return "\(day.string(from: d)) \(t)"
+    }
+    static func short(_ d: Date) -> String { time.string(from: d) }
+    static func long(_ d: Date) -> String { full.string(from: d) }
+
+    /// Trenner vor Nachricht i: neuer Tag oder mehr als 15 Minuten Pause
+    static func needsSeparator(_ msgs: [ChatMessage], _ i: Int) -> Date? {
+        guard let d = msgs[i].date else { return nil }
+        guard let prev = msgs[..<i].last(where: { $0.date != nil })?.date else { return d }
+        if !Calendar.current.isDate(prev, inSameDayAs: d) || d.timeIntervalSince(prev) > 15 * 60 { return d }
+        return nil
+    }
+
+    /// Server-Zeitstempel (ISO 8601, auch mit Mikrosekunden)
+    static func parse(_ s: String?) -> Date? {
+        guard var s else { return nil }
+        if let r = s.range(of: #"\.\d+"#, options: .regularExpression) { s.replaceSubrange(r, with: String(s[r].prefix(4))) }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = iso.date(from: s) { return d }
+        iso.formatOptions = [.withInternetDateTime]
+        return iso.date(from: s)
+    }
 }
 
 /// Chatverlauf und offene Aufträge überleben das Beenden der App.
@@ -57,6 +98,7 @@ struct ChatView: View {
     @State private var conversation = false
     @State private var showVoice = false
     @AppStorage("speakReplies") private var speakReplies = false
+    @State private var reveal: CGFloat = 0
 
     var body: some View {
         NavigationStack {
@@ -66,8 +108,24 @@ struct ChatView: View {
                         if messages.isEmpty {
                             emptyState
                         }
-                        ForEach(messages) { msg in
-                            bubble(msg).id(msg.id)
+                        ForEach(Array(messages.enumerated()), id: \.element.id) { i, msg in
+                            if let d = ChatTime.needsSeparator(messages, i) {
+                                Text(ChatTime.separator(d))
+                                    .font(HG.caption).foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.top, i == 0 ? 0 : HG.s8)
+                            }
+                            bubble(msg)
+                                .offset(x: reveal)
+                                .overlay(alignment: .trailing) {
+                                    if let d = msg.date {
+                                        Text(ChatTime.short(d))
+                                            .font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                                            .offset(x: 56 + reveal)
+                                            .opacity(Double(min(1, -reveal / 40)))
+                                    }
+                                }
+                                .id(msg.id)
                         }
                         if busy {
                             HStack(spacing: HG.s8) {
@@ -81,6 +139,15 @@ struct ChatView: View {
                     }
                     .padding()
                 }
+                .simultaneousGesture(
+                    // Nach links wischen zeigt die Uhrzeit jeder Nachricht (wie bei iMessage)
+                    DragGesture(minimumDistance: 16)
+                        .onChanged { v in
+                            guard abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
+                            reveal = max(-64, min(0, v.translation.width))
+                        }
+                        .onEnded { _ in withAnimation(.spring(duration: 0.3)) { reveal = 0 } }
+                )
                 .scrollDismissesKeyboard(.immediately)
                 .contentShape(Rectangle())
                 .onTapGesture { focused = false }
@@ -295,6 +362,7 @@ struct ChatView: View {
                 .foregroundStyle(msg.sender == .me ? .white : .primary)
                 .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18))
                 .contextMenu {
+                    if let d = msg.date { Text(ChatTime.long(d)) }
                     Button("Kopieren", systemImage: "doc.on.doc") { UIPasteboard.general.string = Self.plain(msg.text) }
                     ShareLink(item: Self.plain(msg.text)) { Label("Teilen", systemImage: "square.and.arrow.up") }
                     if msg.sender == .ghost {
@@ -507,8 +575,8 @@ struct ChatView: View {
         }
     }
 
-    private func show(_ reply: String, agents: [String]? = nil) async {
-        messages.append(ChatMessage(sender: .ghost, text: reply, agent: Persona.lead(of: agents).key))
+    private func show(_ reply: String, agents: [String]? = nil, at: Date? = nil) async {
+        messages.append(ChatMessage(sender: .ghost, text: reply, agent: Persona.lead(of: agents).key, date: at ?? Date()))
         if speakReplies || conversation { await speakAndWait(reply) }
     }
 
@@ -521,7 +589,7 @@ struct ChatView: View {
                 switch s.status {
                 case "done":
                     ChatStore.pendingJobs.removeAll { $0 == id }
-                    await show(s.reply ?? "", agents: s.agents)
+                    await show(s.reply ?? "", agents: s.agents, at: ChatTime.parse(s.at))
                     return
                 case "error":
                     ChatStore.pendingJobs.removeAll { $0 == id }
