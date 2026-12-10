@@ -99,6 +99,8 @@ struct ChatView: View {
     @State private var showVoice = false
     @AppStorage("speakReplies") private var speakReplies = false
     @State private var reveal: CGFloat = 0
+    /// Aufträge, auf die gerade gewartet wird – nie zweimal gleichzeitig (sonst doppelte Antwort)
+    @State private var following: Set<String> = []
 
     var body: some View {
         NavigationStack {
@@ -576,12 +578,18 @@ struct ChatView: View {
     }
 
     private func show(_ reply: String, agents: [String]? = nil, at: Date? = nil) async {
+        // Dieselbe Antwort steht schon da (z. B. Gespräch über die Mitteilung geöffnet und Auftrag noch offen)
+        let norm = { (t: String) in t.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if messages.suffix(6).contains(where: { $0.sender == .ghost && norm($0.text) == norm(reply) }) { return }
         messages.append(ChatMessage(sender: .ghost, text: reply, agent: Persona.lead(of: agents).key, date: at ?? Date()))
         if speakReplies || conversation { await speakAndWait(reply) }
     }
 
     /// Wartet per Long-Polling auf einen Auftrag, bis er fertig ist oder die App in den Hintergrund geht.
     private func follow(_ id: String) async {
+        guard !following.contains(id) else { return }
+        following.insert(id)
+        defer { following.remove(id) }
         let api = APIClient(auth: auth)
         while !Task.isCancelled {
             do {

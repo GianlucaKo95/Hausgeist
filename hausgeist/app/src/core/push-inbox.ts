@@ -30,11 +30,12 @@ export class PushInbox {
   private recent = new Map<string, number>();
 
   /** Gleicher Inhalt an dieselbe Person innerhalb von 12 Stunden? Dann nicht noch einmal schicken. */
-  isDuplicate(userId: string, title: string, message: string): boolean {
+  isDuplicate(userId: string, title: string, message: string, windowMs = 12 * 3_600_000): boolean {
     const now = Date.now();
     for (const [k, t] of this.recent) if (now - t > 12 * 3_600_000) this.recent.delete(k);
     const sig = `${userId}|${title}|${message.replace(/\s+/g, " ").trim()}`;
-    if (this.recent.has(sig)) return true;
+    const seen = this.recent.get(sig);
+    if (seen !== undefined && now - seen < windowMs) return true;
     this.recent.set(sig, now);
     try { writeFileSync(join(this.dir, "push-recent.json"), JSON.stringify([...this.recent])); } catch { /* egal */ }
     return false;

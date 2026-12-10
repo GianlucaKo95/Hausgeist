@@ -78,7 +78,8 @@ async function main() {
     // Nur aufs Handy, wobei man selbst etwas tun muss; Erledigtes kommt abends als Wrap-up (core/push-digest.ts)
     const appSend = async (userId: string, title: string, message: string, acts: { action: string; title: string }[], tag?: string, forceDirect = false): Promise<boolean> => {
       // Dieselbe Mitteilung nicht immer wieder (12 Std.)
-      if (!acts.length && inbox.isDuplicate(userId, title, message)) {
+      // Mit Knöpfen (Freigaben): nur kurz entprellen – gleiche Anfrage zweimal direkt hintereinander
+      if (inbox.isDuplicate(userId, title, message, acts.length ? 10 * 60_000 : undefined)) {
         log.info(`Mitteilung „${title}“ an ${userId.slice(0, 8)} übersprungen – gleicher Inhalt schon gesendet`);
         return true;
       }
