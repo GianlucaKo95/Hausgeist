@@ -100,3 +100,17 @@ test("Fonds: Watchlist ergänzen/entfernen und bei Alpaca spiegeln", async () =>
   assert.equal(r.alpaca, "gespiegelt");
   assert.deepEqual(synced.at(-1), ["Hausgeist", ["XOM"]]);
 });
+
+test("Agentennamen: umbenennen, ersetzen in Texten, Kollision verhindern", async () => {
+  const n = await import("../dist/core/agent-names.js");
+  const dir = mkdtempSync(join(tmpdir(), "names-"));
+  n.initAgentNames(dir);
+  n.setAgentName("finance", "Paul");
+  assert.equal(n.applyNames("Louis prüft das, Louise nicht."), "Paul prüft das, Louise nicht.");
+  assert.equal(n.sender("finance", "Zahlung"), "Paul · Zahlung");
+  assert.equal(n.addressedAgent("Paul, wie steht das Konto?"), "finance");
+  assert.equal(n.addressedAgent("Louis, wie steht das Konto?"), "finance");
+  assert.throws(() => n.setAgentName("shopping", "Donna"));
+  n.setAgentName("finance", "");
+  assert.equal(n.applyNames("Louis"), "Louis");
+});

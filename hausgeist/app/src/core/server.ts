@@ -3,7 +3,7 @@ import { addressedAgent } from "./agent-names.js";
 import { publishAvatar } from "./avatar-hosting.js";
 import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { sender, displayCategory, AGENT_PERSONAS } from "./agent-names.js";
+import { sender, displayCategory, AGENT_PERSONAS, DEFAULT_NAMES, setAgentName } from "./agent-names.js";
 import type { BankSync } from "./banking-sync.js";
 import type { ProactiveHub } from "./proactive.js";
 import type { CalendarHub } from "../adapters/calendar.js";
@@ -218,7 +218,14 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
 
       // ── Bilder des Agenten-Teams (auf dem Pi unter /data/avatars) ─────────
       if (req.method === "GET" && path.endsWith("/api/team")) {
-        return json(res, 200, { avatars: teamAvatars(config.dataDir) });
+        return json(res, 200, { avatars: teamAvatars(config.dataDir), names: Object.fromEntries(Object.entries(AGENT_PERSONAS).map(([k, p]) => [k, p.name])), defaults: DEFAULT_NAMES });
+      }
+      const nameMatch = path.match(/\/api\/team\/([a-z]{2,20})\/name$/);
+      if (req.method === "PUT" && nameMatch && Object.hasOwn(AGENT_PERSONAS, nameMatch[1])) {
+        if (user.role !== "admin") return json(res, 403, { error: "Nur der Admin kann Namen des Teams ändern." });
+        const b = await readBody(req, 2000);
+        try { return json(res, 200, { ok: true, name: setAgentName(nameMatch[1], String(b.name ?? "")) }); }
+        catch (e) { return json(res, 400, { error: e instanceof Error ? e.message : String(e) }); }
       }
       const avatarMatch = path.match(/\/api\/team\/([a-z]{2,20})\/avatar$/);
       if (avatarMatch && Object.hasOwn(AGENT_PERSONAS, avatarMatch[1])) {

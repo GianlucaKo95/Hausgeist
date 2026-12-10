@@ -7,6 +7,8 @@ import UIKit
     static let shared = TeamAvatars()
 
     private(set) var images: [String: UIImage] = [:]
+    /// Aktuelle Namen der Agenten (Schlüssel → Name); geändert vom Admin
+    private(set) var names: [String: String] = (UserDefaults.standard.dictionary(forKey: Persona.namesKey) as? [String: String]) ?? [:]
     private var versions: [String: Int] = (UserDefaults.standard.dictionary(forKey: "teamAvatarVersions") as? [String: Int]) ?? [:]
 
     private var dir: URL {
@@ -26,8 +28,9 @@ import UIKit
     /// Mit dem Hausgeist abgleichen.
     func refresh(auth: AuthService) async {
         guard !AppConfig.isDemo else { return }
-        struct R: Decodable { let avatars: [String: Int] }
+        struct R: Decodable { let avatars: [String: Int]; var names: [String: String]? = nil }
         guard let r: R = try? await APIClient(auth: auth).request("api/team") else { return }
+        if let n = r.names { setNames(n) }
         let api = APIClient(auth: auth)
         for (key, version) in r.avatars where versions[key] != version || images[key] == nil {
             guard let data = try? await api.rawData("api/team/\(key)/avatar"), let img = UIImage(data: data) else { continue }
@@ -42,6 +45,21 @@ import UIKit
             try? FileManager.default.removeItem(at: dir.appending(path: "\(key).jpg"))
         }
         UserDefaults.standard.set(versions, forKey: "teamAvatarVersions")
+    }
+
+    private func setNames(_ n: [String: String]) {
+        names = n
+        UserDefaults.standard.set(n, forKey: Persona.namesKey)
+    }
+
+    /// Namen ändern (Admin). Leer = Standardname.
+    func rename(_ key: String, to name: String, auth: AuthService) async throws {
+        struct Body: Encodable { let name: String }
+        struct R: Decodable { let name: String }
+        let r: R = try await APIClient(auth: auth).request("api/team/\(key)/name", method: "PUT", body: Body(name: name))
+        var n = names
+        n[key] = r.name
+        setNames(n)
     }
 
     /// Bild setzen (Admin): quadratisch zuschneiden, verkleinern, hochladen.

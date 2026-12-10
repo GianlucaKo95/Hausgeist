@@ -4,6 +4,7 @@ import { Parcels } from "./core/parcels.js";
 import { LifeKnowledge } from "./core/life-knowledge.js";
 import { initHiddenAccounts } from "./core/hidden-accounts.js";
 import { initCostBudget } from "./core/cost-budget.js";
+import { initAgentNames } from "./core/agent-names.js";
 import { initContractExtras } from "./core/contract-extras.js";
 import { trackDirectApiCosts } from "./core/api-cost.js";
 import { startLifeWatch } from "./core/life-watch.js";
@@ -159,6 +160,7 @@ async function main() {
   const life = new LifeKnowledge(config.dataDir);
   initHiddenAccounts(config.dataDir);
   initCostBudget(config.dataDir);
+  initAgentNames(config.dataDir);
   initContractExtras(config.dataDir);
   trackDirectApiCosts();
   intake.life = life;

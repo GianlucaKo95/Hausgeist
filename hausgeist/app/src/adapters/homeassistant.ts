@@ -1,3 +1,4 @@
+import { applyNames } from "../core/agent-names.js";
 import WebSocket from "ws";
 import type { Config } from "../core/config.js";
 import { logger } from "../core/log.js";
@@ -29,6 +30,7 @@ export class HomeAssistant {
 
   /** Push an die Companion-App, optional mit Buttons (actionable notification). */
   async notify(service: string, title: string, message: string, actions: NotificationAction[] = [], tag?: string) {
+    title = applyNames(title); message = applyNames(message);
     if (service.startsWith("app:")) {
       const [app, fallback] = service.split("|");
       if (this.appSender && (await this.appSender(app.slice(4), title, message, actions, tag))) return;

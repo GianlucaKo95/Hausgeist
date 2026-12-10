@@ -1,3 +1,4 @@
+import { applyNames } from "./agent-names.js";
 import { addSpent, bigModelAllowed } from "./cost-budget.js";
 import { query, createSdkMcpServer, type SDKUserMessage, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import { mkdirSync } from "node:fs";
@@ -18,7 +19,9 @@ export async function runMiniAgent(
   opts: { system: string; prompt: string; tools?: AnyTool[]; web?: boolean; maxTurns?: number; light?: boolean; label?: string },
 ): Promise<string> {
   // Nacheinander statt gleichzeitig – sonst reicht der Speicher auf dem Pi nicht
-  return backgroundSlot(opts.label ?? "Routine", () => runNow(config, opts));
+  // Eigene Agentennamen in Prompts übernehmen
+  const o = { ...opts, system: applyNames(opts.system), prompt: applyNames(opts.prompt) };
+  return backgroundSlot(opts.label ?? "Routine", () => runNow(config, o));
 }
 
 async function runNow(

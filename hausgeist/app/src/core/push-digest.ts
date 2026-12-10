@@ -1,3 +1,4 @@
+import { applyNames } from "./agent-names.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -50,7 +51,7 @@ export class PushDigest {
   /** Etwas wurde erledigt – kommt ins abendliche Wrap-up. */
   addDone(userId: string, text: string): void {
     const s = this.slot(userId);
-    s.done.push({ at: Date.now(), text: text.slice(0, 300) });
+    s.done.push({ at: Date.now(), text: applyNames(text).slice(0, 300) });
     s.done = s.done.slice(-60);
     this.save();
   }

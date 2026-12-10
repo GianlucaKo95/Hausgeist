@@ -1,5 +1,5 @@
 import { addSpent, bigModelAllowed, sessionDelta } from "../core/cost-budget.js";
-import { TEAM_TEXT, agentLabel, addressedAgent, AGENT_PERSONAS, voiceFor } from "../core/agent-names.js";
+import { teamText, applyNames, agentLabel, addressedAgent, AGENT_PERSONAS, voiceFor } from "../core/agent-names.js";
 import type { ActionOrigin } from "../core/checks.js";
 import { selfTools } from "../tools/self.js";
 import { tuningStores } from "../core/agent-tuning.js";
@@ -278,7 +278,7 @@ export class MasterAgent {
     const { data: members } = await db().from("users").select("name, role");
     const now = new Date().toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "full", timeStyle: "short" });
     return `Du bist Harvey – der Hausgeist, persönlicher Assistent von ${user.name} und Familienassistent des Haushalts.
-Dein Team (die Person kann sie mit Namen ansprechen, z. B. „Louis, wie steht das Konto?“ → finance): ${TEAM_TEXT}.
+Dein Team (die Person kann sie mit Namen ansprechen, z. B. „Louis, wie steht das Konto?“ → finance): ${teamText()}.
 Jetzt: ${now} (Europe/Berlin).
 Du sprichst mit ${user.name} (Rolle: ${user.role}).
 Haushalt: ${(members ?? []).map((m) => `${m.name} (${m.role})`).join(", ")}.
@@ -470,6 +470,9 @@ ${SAFETY}`;
         model: mainModel,
       };
     }
+    // Eigene Agentennamen: Standardnamen in allen Prompts ersetzen (Kopie, Vorlagen bleiben unverändert)
+    const named = Object.fromEntries(Object.entries(agents as Record<string, { prompt: string; description: string }>)
+      .map(([k, a]) => [k, { ...a, prompt: applyNames(a.prompt), description: applyNames(a.description) }])) as typeof agents;
     const q = query({
       prompt,
       options: {
@@ -479,13 +482,13 @@ ${SAFETY}`;
         // überschrittenes Tagesbudget: kleines Modell
         model: mainModel,
         // Beim schlanken Harvey steckt der Prompt im Hauptagenten – hier nicht doppelt schicken
-        systemPrompt: lean ? "Du bist Harvey, der Koordinator des Hausgeists." : systemPrompt,
+        systemPrompt: applyNames(lean ? "Du bist Harvey, der Koordinator des Hausgeists." : systemPrompt),
         tools: ["Agent", "WebSearch", "WebFetch"],
         allowedTools,
         permissionMode: "dontAsk",
         settingSources: [],
         mcpServers,
-        agents,
+        agents: named,
         cwd: this.workDir,
         maxTurns: 40,
         resume: resumeId,

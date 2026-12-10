@@ -1,3 +1,6 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 /** Namen der Agenten – im Verlauf als „Name (Aufgabe)“, in den Prompts zum Ansprechen. */
 export const AGENT_PERSONAS: Record<string, { name: string; role: string; voice: string }> = {
   koordinator: { name: "Harvey", role: "Koordinator", voice: "selbstbewusst, souverän und knapp wie ein Top-Anwalt, der nie verliert. Kurze, klare Sätze, trockener Witz, null Ausreden, gelegentlich ein lässiger Spruch. Er macht Probleme klein und Ergebnisse groß." },
@@ -36,9 +39,54 @@ export function displayCategory(stored: string | null | undefined): string {
   return LEGACY[stored] ? agentLabel(LEGACY[stored]) : stored;
 }
 
-/** Für die Prompts: wer ist wer. */
-export const TEAM_TEXT = Object.entries(AGENT_PERSONAS)
-  .map(([k, p]) => `${p.name} = ${p.role}${k === "koordinator" ? " (du selbst)" : ` (Agent „${k}“)`}`).join(", ");
+/** Für die Prompts: wer ist wer (mit den aktuellen Namen). */
+export function teamText(): string {
+  return Object.entries(AGENT_PERSONAS)
+    .map(([k, p]) => `${p.name} = ${p.role}${k === "koordinator" ? " (du selbst)" : ` (Agent „${k}“)`}`).join(", ");
+}
+
+/** Ursprüngliche Namen – stehen so in Prompts und Vorlagen und werden beim Senden ersetzt. */
+export const DEFAULT_NAMES: Record<string, string> = Object.fromEntries(Object.entries(AGENT_PERSONAS).map(([k, p]) => [k, p.name]));
+let namesFile = "";
+
+/** Eigene Namen aus /data laden (beim Start). */
+export function initAgentNames(dataDir: string): void {
+  namesFile = join(dataDir, "agent-names.json");
+  if (!existsSync(namesFile)) return;
+  try {
+    const o = JSON.parse(readFileSync(namesFile, "utf8")) as Record<string, string>;
+    for (const [k, n] of Object.entries(o)) if (AGENT_PERSONAS[k] && typeof n === "string" && n.trim()) AGENT_PERSONAS[k].name = n.trim();
+  } catch { /* defekte Datei: Standardnamen */ }
+}
+
+/** Namen eines Agenten ändern (leer = Standardname). Wirft bei Kollision. */
+export function setAgentName(key: string, name: string): string {
+  if (!AGENT_PERSONAS[key]) throw new Error("Unbekannter Agent");
+  const n = name.trim().replace(/\s+/g, " ") || DEFAULT_NAMES[key];
+  if (!/^[\p{L}][\p{L}\- ]{1,19}$/u.test(n)) throw new Error("Name: 2–20 Buchstaben, Leerzeichen oder Bindestrich");
+  const low = n.toLowerCase();
+  for (const [k, p] of Object.entries(AGENT_PERSONAS)) {
+    if (k === key) continue;
+    if (p.name.toLowerCase() === low || DEFAULT_NAMES[k].toLowerCase() === low) throw new Error(`„${n}“ ist schon vergeben (${p.role})`);
+  }
+  AGENT_PERSONAS[key].name = n;
+  if (namesFile) {
+    const custom = Object.fromEntries(Object.entries(AGENT_PERSONAS).filter(([k, p]) => p.name !== DEFAULT_NAMES[k]).map(([k, p]) => [k, p.name]));
+    writeFileSync(namesFile, JSON.stringify(custom));
+  }
+  return n;
+}
+
+/** Standardnamen in eigenen Texten (Prompts, Vorlagen, Mitteilungen) durch die aktuellen Namen ersetzen. */
+export function applyNames(text: string): string {
+  if (!text) return text;
+  let out = text;
+  for (const [k, def] of Object.entries(DEFAULT_NAMES)) {
+    const cur = AGENT_PERSONAS[k].name;
+    if (cur !== def) out = out.replace(new RegExp(`(?<![\\p{L}])${def}(?![\\p{L}])`, "gu"), cur);
+  }
+  return out;
+}
 
 /** Absender einer Mitteilung: „Louis · Zahlung: Stadtwerke“ bzw. nur „Harvey“. */
 export function sender(key: keyof typeof AGENT_PERSONAS | string, title?: string): string {
@@ -91,7 +139,7 @@ export function addressedAgent(message: string): string | null {
     if (!w || skip.has(raw.toLowerCase())) continue;
     for (const [key, p] of Object.entries(AGENT_PERSONAS)) {
       const n = phon(p.name);
-      if (near(w, n) || (key === "it" && w === "ben") || (key === "family" && w === "skot")) return key;
+      if (near(w, n) || near(w, phon(DEFAULT_NAMES[key] ?? p.name)) || (key === "it" && w === "ben") || (key === "family" && w === "skot")) return key;
     }
     return null; // erstes inhaltliches Wort ist kein Name
   }

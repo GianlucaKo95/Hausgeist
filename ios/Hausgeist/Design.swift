@@ -135,7 +135,8 @@ struct Persona: Hashable, Identifiable {
     var id: String { key }
     var label: String { "\(name) (\(role))" }
 
-    static let all: [Persona] = [
+    /// Standardnamen; eigene Namen legt der Admin im Agenten-Team fest (zwischengespeichert auf dem Gerät).
+    static let defaults: [Persona] = [
         Persona(key: "koordinator", name: "Harvey", role: "Koordinator", color: Color(red: 0.13, green: 0.23, blue: 0.48), symbol: "person.crop.circle"),
         Persona(key: "communication", name: "Donna", role: "Post", color: Color(red: 0.70, green: 0.23, blue: 0.28), symbol: "envelope"),
         Persona(key: "finance", name: "Louis", role: "Finanzen", color: Color(red: 0.18, green: 0.49, blue: 0.36), symbol: "eurosign"),
@@ -149,7 +150,16 @@ struct Persona: Hashable, Identifiable {
         Persona(key: "tv", name: "Alex", role: "Fernsehen", color: Color(red: 0.23, green: 0.34, blue: 0.77), symbol: "tv"),
     ]
 
-    static let harvey = all[0]
+    static let namesKey = "agentNames"
+    /// Alle Agenten mit ihren aktuellen Namen
+    static var all: [Persona] {
+        let custom = UserDefaults.standard.dictionary(forKey: namesKey) as? [String: String] ?? [:]
+        return defaults.map { p in
+            guard let n = custom[p.key], !n.isEmpty, n != p.name else { return p }
+            return Persona(key: p.key, name: n, role: p.role, color: p.color, symbol: p.symbol)
+        }
+    }
+    static var harvey: Persona { all[0] }
     static func key(_ k: String) -> Persona { all.first { $0.key == k } ?? harvey }
 
     /// Wer in den ersten Worten angesprochen wird – grob phonetisch wie auf dem Server (Catrina → Katrina).
@@ -165,6 +175,7 @@ struct Persona: Hashable, Identifiable {
         let words = text.split(whereSeparator: { !$0.isLetter }).prefix(4).map { norm(String($0)) }
         for w in words where w.count >= 3 {
             if let p = all.first(where: { norm($0.name) == w }) { return p }
+            if let d = defaults.first(where: { norm($0.name) == w }) { return key(d.key) }
         }
         return nil
     }
@@ -173,6 +184,7 @@ struct Persona: Hashable, Identifiable {
     static func from(category: String?) -> Persona {
         guard let c = category?.lowercased(), !c.isEmpty else { return harvey }
         if let p = all.first(where: { c.hasPrefix($0.name.lowercased()) }) { return p }
+        if let d = defaults.first(where: { c.hasPrefix($0.name.lowercased()) }) { return key(d.key) }
         let legacy: [(String, String)] = [("finanz", "finance"), ("trading", "finance"), ("dokument", "document"), ("einkauf", "shopping"),
                                           ("mail", "communication"), ("post", "communication"), ("haus", "household"), ("fernseh", "tv"),
                                           ("familie", "family"), ("business", "business"), ("projekt", "business"), ("it ", "it"),

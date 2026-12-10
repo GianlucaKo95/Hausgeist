@@ -13,13 +13,15 @@ struct TeamView: View {
     @State private var cropping: CropJob?
     @State private var busy: String?
     @State private var error: String?
+    @State private var renaming: Persona?
+    @State private var newName = ""
     private let avatars = TeamAvatars.shared
 
     var body: some View {
         List {
             if let error { Text(error).foregroundStyle(HG.critical) }
             Section {
-                ForEach(Persona.all) { p in
+                ForEach(avatars.names.isEmpty ? Persona.all : Persona.all) { p in
                     HStack(spacing: HG.s16) {
                         AgentAvatar(persona: p, size: 56)
                             .overlay { if busy == p.key { ProgressView() } }
@@ -30,6 +32,7 @@ struct TeamView: View {
                         Spacer()
                         if isAdmin {
                             Menu {
+                                Button("Namen ändern", systemImage: "pencil") { newName = p.name; renaming = p }
                                 Button("Bild wählen", systemImage: "photo") { target = p; picking = p }
                                 if avatars.image(p.key) != nil {
                                     Button("Bild entfernen", systemImage: "trash", role: .destructive) {
@@ -47,12 +50,27 @@ struct TeamView: View {
                 }
             } footer: {
                 Text(isAdmin
-                     ? "Die Bilder erscheinen im Chat, im Verlauf, bei Freigaben und auf der Startseite – auf allen Geräten im Haushalt. Quadratisch zugeschnitten, gespeichert auf dem Hausgeist."
+                     ? "Namen und Bilder kannst du über das Menü ändern. Die Agenten hören dann auf den neuen Namen und schreiben mit ihm. Die Bilder erscheinen im Chat, im Verlauf, bei Freigaben und auf der Startseite – auf allen Geräten im Haushalt. Quadratisch zugeschnitten, gespeichert auf dem Hausgeist."
                      : "Die Bilder legt der Admin fest.")
             }
         }
         .hgCanvas()
         .navigationTitle("Agenten-Team")
+        .alert("Name für \(renaming?.role ?? "")", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $newName)
+                .textInputAutocapitalization(.words)
+                .autocorrectionDisabled()
+            Button("Sichern") {
+                guard let p = renaming else { return }
+                Task { await rename(p, newName) }
+            }
+            if let p = renaming, let d = Persona.defaults.first(where: { $0.key == p.key }), d.name != p.name {
+                Button("Zurück zu „\(d.name)“") { Task { await rename(p, "") } }
+            }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("2–20 Buchstaben. Jeder Name darf im Team nur einmal vorkommen.")
+        }
         .photosPicker(isPresented: Binding(get: { picking != nil }, set: { if !$0 { picking = nil } }),
                       selection: $item, matching: .images)
         .onChange(of: item) {
@@ -67,6 +85,17 @@ struct TeamView: View {
         }
         .task { await avatars.refresh(auth: auth) }
         .refreshable { await avatars.refresh(auth: auth) }
+    }
+
+    private func rename(_ p: Persona, _ name: String) async {
+        busy = p.key
+        defer { busy = nil; renaming = nil }
+        do {
+            try await avatars.rename(p.key, to: name.trimmingCharacters(in: .whitespacesAndNewlines), auth: auth)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     /// Foto laden und zum Zuschneiden anbieten
