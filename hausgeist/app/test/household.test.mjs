@@ -88,3 +88,15 @@ test("Fonds: Teilverkauf bei Ziel teilt in OCO + Rest-Stop", async () => {
   assert.equal(r.bei_ziel, 14);
   assert.deepEqual(sent, [["cancel", "o1"], ["exit", 14, 206], ["exit", 14, null]]);
 });
+
+test("Fonds: Watchlist ergänzen/entfernen und bei Alpaca spiegeln", async () => {
+  const { FundManager } = await import("../dist/core/fund-manager.js");
+  const synced = [];
+  const fake = { syncWatchlist: async (n, s) => { synced.push([n, s]); } };
+  const fm = new FundManager({ dataDir: mkdtempSync(join(tmpdir(), "fund-")) }, fake);
+  await fm.setWatchlist("add", [{ symbol: "nvda", why: "KI" }, { symbol: "XOM", why: "Energie" }]);
+  const r = await fm.setWatchlist("remove", [{ symbol: "NVDA", why: "" }]);
+  assert.deepEqual(r.beobachtung.map((w) => w.symbol), ["XOM"]);
+  assert.equal(r.alpaca, "gespiegelt");
+  assert.deepEqual(synced.at(-1), ["Hausgeist", ["XOM"]]);
+});

@@ -137,6 +137,23 @@ export class FundManager {
     return { verkauft: qty, rest: have - qty, hinweis: "Verkaufsorders des Werts storniert – Stop/Ziel für den Rest jetzt neu setzen" };
   }
 
+  /** Beobachtungsliste ändern und bei Alpaca spiegeln. */
+  async setWatchlist(mode: "add" | "remove" | "set", items: { symbol: string; why: string }[]) {
+    const s = this.state();
+    const today = new Date().toISOString().slice(0, 10);
+    const norm = items.map((i) => ({ symbol: i.symbol.toUpperCase().trim(), why: i.why, added: today }));
+    if (mode === "set") s.watchlist = norm;
+    else if (mode === "remove") s.watchlist = s.watchlist.filter((w) => !norm.some((n) => n.symbol === w.symbol));
+    else for (const n of norm) {
+      const old = s.watchlist.find((w) => w.symbol === n.symbol);
+      if (old) old.why = n.why || old.why; else s.watchlist.push(n);
+    }
+    s.watchlist = s.watchlist.slice(-30);
+    this.save(s);
+    const alpaca = await this.alpaca.syncWatchlist("Hausgeist", s.watchlist.map((w) => w.symbol)).then(() => "gespiegelt").catch((e) => `nicht gespiegelt: ${e instanceof Error ? e.message : e}`);
+    return { beobachtung: s.watchlist, alpaca };
+  }
+
   /** Offene Orders kompakt (für Status und Prüfung). */
   async openOrders() {
     return (await this.alpaca.orders("open")).map((o) => ({ id: o.id, wert: o.symbol, seite: o.side, typ: o.type, stueck: o.qty, limit: o.limit_price ?? undefined, stop: o.stop_price ?? undefined,
@@ -235,9 +252,10 @@ export class FundManager {
         symbol: z.string(), thesis: z.string().min(10).optional(), horizon: z.string().optional(), stop: z.number().positive().optional(), target: z.number().positive().optional(),
         qty: z.number().positive().optional(), entry: z.number().positive().optional(), note: z.string().optional(),
       }, async (x) => ok(await this.journalEntry(x))),
-      tool("watchlist", "Beobachtungsliste setzen (Werte, die interessant sind, aber noch kein Einstieg).", { items: z.array(z.object({ symbol: z.string(), why: z.string() })).max(30) }, async (x) => {
-        const s = this.state(); s.watchlist = x.items.map((i) => ({ ...i, added: new Date().toISOString().slice(0, 10) })); this.save(s); return ok("gesetzt");
-      }),
+      tool("watchlist", "Beobachtungsliste pflegen (Werte, die interessant sind, aber noch kein Einstieg) – wird auch als Watchlist „Hausgeist“ bei Alpaca gespiegelt. mode: add (ergänzen/aktualisieren), remove (entfernen), set (ganz ersetzen).", {
+        mode: z.enum(["add", "remove", "set"]).default("add"),
+        items: z.array(z.object({ symbol: z.string(), why: z.string().default("") })).max(30),
+      }, async (x) => ok(await this.setWatchlist(x.mode, x.items))),
     ];
   }
 

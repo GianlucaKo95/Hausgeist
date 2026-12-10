@@ -63,6 +63,13 @@ export class AlpacaPaper {
   orders(status: "open" | "closed" | "all" = "open", limit = 50) {
     return this.call<{ id: string; symbol: string; side: string; qty: string | null; notional: string | null; type: string; status: string; filled_avg_price: string | null; submitted_at: string; limit_price?: string | null; stop_price?: string | null; legs?: { id: string; type: string; limit_price?: string | null; stop_price?: string | null; status: string }[] }[]>(PAPER, `/v2/orders?status=${status}&limit=${limit}&nested=true`);
   }
+  watchlists() { return this.call<{ id: string; name: string }[]>(PAPER, "/v2/watchlists"); }
+  /** Watchlist mit diesem Namen anlegen oder ersetzen. */
+  async syncWatchlist(name: string, symbols: string[]) {
+    const w = (await this.watchlists()).find((l) => l.name === name);
+    const body = JSON.stringify({ name, symbols });
+    return w ? this.call<unknown>(PAPER, `/v2/watchlists/${w.id}`, { method: "PUT", body }) : this.call<unknown>(PAPER, "/v2/watchlists", { method: "POST", body });
+  }
   cancelOrder(id: string) { return this.call<unknown>(PAPER, `/v2/orders/${encodeURIComponent(id)}`, { method: "DELETE" }); }
   /** Kursbild mehrerer Werte (letzter Kurs, Tagesveränderung, Vortag). */
   snapshots(symbols: string[]) {
