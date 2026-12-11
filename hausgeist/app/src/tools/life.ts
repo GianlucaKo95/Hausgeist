@@ -50,6 +50,9 @@ export function lifeTools(ctx: ToolContext) {
       name: z.string(), text: z.string().min(2),
     }, safe(async (a) => ok(life().removePersonFact(a.name, a.text) ? "Gestrichen" : "Nichts Passendes gefunden"))),
 
+    tool("forget_person", "Eine Person ganz entfernen – z. B. einen doppelten oder namenlosen Eintrag („Schwester“), nachdem sie unter richtigem Namen angelegt ist. Mit id aus people eindeutig; gifts_to überträgt Geschenke vorher auf die richtige Person.", {
+      name_or_id: z.string().min(1), gifts_to: z.string().optional(),
+    }, safe(async (a) => { const r = life().removePerson(a.name_or_id, a.gifts_to); return ok(r ?? "Nicht gefunden"); })),
     tool("gift", "Geschenkidee merken oder ein verschenktes Geschenk festhalten (damit nichts doppelt verschenkt wird). Ideen sammelst du von dir aus, wenn jemand „X wünscht sich …“ oder „wäre was für X“ sagt.", {
       name: z.string().describe("Für wen"),
       text: z.string().min(2).max(200).describe("Idee bzw. Geschenk, gern mit Link oder Preis"),

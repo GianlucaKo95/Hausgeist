@@ -96,6 +96,20 @@ export class LifeKnowledge {
 
   people(): Person[] { return this.s.people; }
 
+  /** Person ganz entfernen (doppelt/falsch angelegt). Geschenke gehen an `giftsTo`, sonst mit weg. */
+  removePerson(q: string, giftsTo?: string): { removed: string; gifts_moved: number } | null {
+    const p = this.findPerson(q);
+    if (!p) return null;
+    const target = giftsTo ? this.findPerson(giftsTo) : undefined;
+    if (giftsTo && (!target || target === p)) throw new Error(`Ziel „${giftsTo}“ nicht gefunden`);
+    let moved = 0;
+    if (target) for (const g of this.s.gifts) if (g.person_id === p.id) { g.person_id = target.id; moved++; }
+    this.s.gifts = this.s.gifts.filter((g) => g.person_id !== p.id);
+    this.s.people = this.s.people.filter((x) => x !== p);
+    this.save();
+    return { removed: p.name, gifts_moved: moved };
+  }
+
   /** Geschenke einer Person – für sie selbst unsichtbar (Überraschung). */
   giftsFor(personId: string, viewerId: string): GiftEntry[] {
     const p = this.s.people.find((x) => x.id === personId);

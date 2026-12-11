@@ -52,3 +52,14 @@ test("Doppelzahlungen: alle passenden Abbuchungen werden gefunden", () => {
   const txs = [tx("a", "2026-12-04", -10084, "DE11"), tx("b", "2026-12-05", -10084, "DE11"), tx("c", "2026-12-05", -10084, "DE22"), tx("d", "2026-12-01", -10084, "DE11")];
   assert.deepEqual(findPayments(txs, { iban: "DE11", amount_cents: 10084, since: "2026-12-04T08:00:00Z" }).map((t) => t.id), ["a", "b"]);
 });
+
+test("Leben: namenlosen Personeneintrag entfernen, Geschenke übertragen", async () => {
+  const { LifeKnowledge } = await import("../dist/core/life-knowledge.js");
+  const l = new LifeKnowledge(mkdtempSync(join(tmpdir(), "life-")));
+  const alt = l.upsertPerson({ name: "Schwester", relation: "Schwester" });
+  l.upsertPerson({ name: "Ariana", relation: "Schwester", birthday: "1998-08-11" });
+  l.addGift(alt.id, "Parfum", {});
+  const r = l.removePerson(alt.id, "Ariana");
+  assert.deepEqual(r, { removed: "Schwester", gifts_moved: 1 });
+  assert.deepEqual(l.people().map((p) => p.name), ["Ariana"]);
+});
