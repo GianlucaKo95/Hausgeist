@@ -89,6 +89,15 @@ export class Trips {
     return t;
   }
 
+  /** Ganze Reise entfernen (abgesagt, falsch erkannt, doppelt). */
+  remove(userId: string, q: string): Trip | undefined {
+    const t = this.get(userId, q);
+    if (!t) return undefined;
+    this.list = this.list.filter((x) => x !== t);
+    this.save();
+    return t;
+  }
+
   removeBooking(userId: string, bookingId: string): boolean {
     for (const t of this.list.filter((x) => x.user_id === userId)) {
       const n = t.bookings.length;

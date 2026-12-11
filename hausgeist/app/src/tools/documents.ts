@@ -1,4 +1,4 @@
-import { contractExtra, setContractExtra } from "../core/contract-extras.js";
+import { contractExtra, setContractExtra, removeContractExtra } from "../core/contract-extras.js";
 import { isoDay } from "../core/time.js";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
@@ -105,6 +105,39 @@ export function documentTools(ctx: ToolContext) {
       const { error } = await db().from("deadlines").update({ done: true }).eq("id", a.id);
       if (error) throw error;
       return ok("Erledigt");
+    })),
+
+    tool("delete_contract", "Vertrag löschen – nur wenn doppelt oder falsch erfasst, oder auf ausdrücklichen Wunsch. Gekündigte Verträge besser per save_contract mit Status/Notiz behalten. Offene Fristen des Vertrags werden mitgelöscht.", {
+      id: z.string().uuid(), reason: z.string().min(5),
+    }, safe(async (a) => {
+      requireAdult(ctx);
+      const { data: c } = await db().from("contracts").select("provider, title").eq("id", a.id).maybeSingle();
+      if (!c) return ok("Vertrag nicht gefunden");
+      await db().from("deadlines").delete().eq("contract_id", a.id);
+      const { error } = await db().from("contracts").delete().eq("id", a.id);
+      if (error) throw error;
+      removeContractExtra(a.id);
+      return ok(`Gelöscht: ${c.provider} – ${c.title}`);
+    })),
+
+    tool("update_deadline", "Frist ändern (verschieben oder umbenennen).", {
+      id: z.string().uuid(), title: z.string().optional(), due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    }, safe(async (a) => {
+      requireAdult(ctx);
+      const row: Record<string, string> = {};
+      if (a.title) row.title = a.title;
+      if (a.due_date) row.due_date = a.due_date;
+      if (!Object.keys(row).length) return ok("Nichts zu ändern");
+      const { data, error } = await db().from("deadlines").update(row).eq("id", a.id).select("id");
+      if (error) throw error;
+      return ok(data?.length ? "Frist geändert" : "Frist nicht gefunden");
+    })),
+
+    tool("delete_deadline", "Frist löschen (falsch oder doppelt). Erledigte Fristen stattdessen mit complete_deadline abhaken.", { id: z.string().uuid() }, safe(async (a) => {
+      requireAdult(ctx);
+      const { data, error } = await db().from("deadlines").delete().eq("id", a.id).select("id");
+      if (error) throw error;
+      return ok(data?.length ? "Frist gelöscht" : "Frist nicht gefunden");
     })),
 
     tool("process_upload", "Ein in der App hochgeladenes Dokument (Foto, Scan, PDF) einordnen und weiterleiten: Rechnung → Zahlungsfreigabe, Vertrag → erfassen mit Frist, Termin → Kalendervorschlag, sonst ablegen.", {

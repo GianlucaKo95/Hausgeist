@@ -36,6 +36,8 @@ struct ApprovalList: Decodable {
 struct DecisionResult: Decodable {
     let ok: Bool
     let message: String
+    /// Bei Bestellungen: vorbereiteter Warenkorb bzw. Produktseite zum Abschließen
+    var url: String? = nil
 }
 
 private struct ServerError: Decodable { let error: String? }

@@ -202,6 +202,7 @@ export class Routines {
         this.run("mail", () => this.mailTriage());
       }
     }
+    // Alte Preisalarme (Tabelle price_watches) – ersetzt durch den eigenen Preisdienst (core/price-watch-job.ts); nur noch Altbestand
     if (now.time >= "06:30" && this.once("preise", now.date)) this.run("preise", () => this.priceWatches());
     // Musterdepot abgeschafft (08.12.2026): einziges Depot ist das Alpaca-Paper-Konto des Fondsmanagers
     // Intraday-Engine: US-Handelszeit liegt in Deutschland zwischen ca. 14:30 und 22:00

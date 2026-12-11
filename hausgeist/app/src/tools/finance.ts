@@ -149,6 +149,56 @@ export function financeTools(ctx: ToolContext) {
       return ok(`Budget ${a.category}: ${formatEuro(Math.round(a.monthly_euro * 100))} pro Monat`);
     })),
 
+    tool("remove_budget", "Monatsbudget einer Kategorie entfernen.", { category: z.string() }, safe(async (a) => {
+      requireAdult(ctx);
+      const { data, error } = await db().from("budgets").delete().ilike("category", a.category).select("category");
+      if (error) throw error;
+      return ok(data?.length ? `Budget ${data[0].category} entfernt` : "Kein Budget mit dieser Kategorie");
+    })),
+
+    tool("remove_payee", "Zahlungsempfänger entfernen (nur Admin) – ganz oder mit iban nur diese eine IBAN. Danach gilt die IBAN wieder als unbekannt und braucht den Admin.", {
+      name: z.string(), iban: z.string().optional(),
+    }, safe(async (a) => {
+      if (ctx.user.role !== "admin") throw new Error("Nur der Admin kann Zahlungsempfänger entfernen.");
+      const { data: p } = await db().from("payees").select("id, name, ibans").ilike("name", a.name).maybeSingle();
+      if (!p) return ok("Empfänger nicht gefunden");
+      const norm = (x: string) => x.replace(/\s/g, "").toUpperCase();
+      if (a.iban) {
+        const rest = (p.ibans as string[]).filter((i) => norm(i) !== norm(a.iban!));
+        if (rest.length === (p.ibans as string[]).length) return ok("Diese IBAN ist beim Empfänger nicht hinterlegt");
+        if (rest.length) { await db().from("payees").update({ ibans: rest }).eq("id", p.id); return ok(`IBAN bei ${p.name} entfernt`); }
+      }
+      const { error } = await db().from("payees").delete().eq("id", p.id);
+      if (error) throw new Error("Empfänger hängt an bestehenden Rechnungen – nicht löschbar. Einzelne IBAN entfernen geht.");
+      return ok(`Empfänger ${p.name} entfernt`);
+    })),
+
+    tool("invoice_status", "Rechnung von Hand abschließen: paid = schon anders bezahlt (bar, Lastschrift, vom Nutzer selbst); rejected = wird nicht bezahlt (storniert, Gutschrift, erledigt sich). Zieht offene Freigaben dazu zurück. Nicht während einer laufenden Überweisung.", {
+      id: z.string().uuid(), status: z.enum(["paid", "rejected"]), note: z.string().min(3),
+    }, safe(async (a) => {
+      requireAdult(ctx);
+      const { data: inv } = await db().from("invoices").select("issuer, status").eq("id", a.id).maybeSingle();
+      if (!inv) return ok("Rechnung nicht gefunden");
+      if (inv.status === "paying") throw new Error("Überweisung läuft gerade – erst das Ergebnis abwarten.");
+      await db().from("approvals").update({ status: "expired" }).eq("invoice_id", a.id).eq("status", "pending");
+      const { error } = await db().from("invoices").update({ status: a.status, review_note: a.note }).eq("id", a.id);
+      if (error) throw error;
+      return ok(`${inv.issuer}: ${a.status === "paid" ? "als bezahlt markiert" : "als erledigt (nicht zahlen) markiert"}`);
+    })),
+
+    tool("withdraw_approval", "Offene Freigabe zurückziehen, die sich erledigt hat (id aus pending_approvals; Zahlung oder Aktion). Bei Zahlungen wird die Rechnung auf „nicht zahlen“ gesetzt – willst du sie als bezahlt markieren, nimm invoice_status.", {
+      id: z.string().uuid(), reason: z.string().min(3),
+    }, safe(async (a) => {
+      requireAdult(ctx);
+      const { data: ap } = await db().from("approvals").update({ status: "expired" }).eq("id", a.id).eq("status", "pending").select("invoice_id");
+      if (ap?.length) {
+        if (ap[0].invoice_id) await db().from("invoices").update({ status: "rejected", review_note: `Zurückgezogen: ${a.reason}` }).eq("id", ap[0].invoice_id).eq("status", "pending_approval");
+        return ok("Zahlungsfreigabe zurückgezogen");
+      }
+      const { data: act } = await db().from("actions").update({ status: "expired" }).eq("id", a.id).eq("status", "pending").select("id");
+      return ok(act?.length ? "Freigabe zurückgezogen" : "Keine offene Freigabe mit dieser ID");
+    })),
+
     tool("list_accounts_and_payees", "Eigene Konten und bekannte Zahlungsempfänger anzeigen.", {}, safe(async () => {
       requireAdult(ctx);
       const [{ data: accounts }, { data: payees }] = await Promise.all([

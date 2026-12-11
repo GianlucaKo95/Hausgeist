@@ -70,16 +70,23 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             } else if (id == "APPROVE" || id == "REJECT") && actions.count == 2 {
                 let action = id == "APPROVE" ? actions[0] : actions[1]
                 let message: String
+                var url: String?
                 do {
-                    message = try await APIClient(auth: AuthService()).pushAction(action).message
+                    let r = try await APIClient(auth: AuthService()).pushAction(action)
+                    message = r.message
+                    url = r.url
                 } catch {
                     message = "Konnte nicht ausgeführt werden – bitte in der App prüfen. (\(error.localizedDescription))"
                 }
                 let content = UNMutableNotificationContent()
-                content.title = "Hausgeist"
+                content.title = url != nil ? "Antippen öffnet den Warenkorb" : "Hausgeist"
                 content.body = message
+                if let url { content.userInfo = ["hg_url": url] }
                 try? await UNUserNotificationCenter.current().add(
                     UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+            } else if let link = response.notification.request.content.userInfo["hg_url"] as? String, let url = URL(string: link) {
+                // Freigegebene Bestellung: vorbereiteten Warenkorb / Produktseite öffnen
+                await UIApplication.shared.open(url)
             } else if let conv = response.notification.request.content.userInfo["hg_conversation"] as? String {
                 // Gespräch, das der Hausgeist begonnen hat, direkt öffnen
                 PushRouting.pendingConversation = conv

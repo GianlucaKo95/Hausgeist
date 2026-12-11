@@ -6,7 +6,7 @@ import { isoDay } from "./time.js";
  * Bestellungen, Rücksendungen und Erstattungen (Katrina). Gefüllt aus Mails (Bestell-, Retouren-,
  * Erstattungsbestätigungen) und aus dem Chat. Ziel: keine Rückgabefrist verpassen, kein Geld vergessen.
  */
-export type OrderStatus = "bestellt" | "rueckgabe_geplant" | "zurueckgeschickt" | "erstattet" | "behalten";
+export type OrderStatus = "freigegeben" | "bestellt" | "rueckgabe_geplant" | "zurueckgeschickt" | "erstattet" | "behalten";
 
 export interface Order {
   id: string;
@@ -64,8 +64,34 @@ export class Orders {
     return (byAmount.length ? byAmount : cand).sort((a, b) => b.order_date.localeCompare(a.order_date))[0];
   }
 
+  /** Freigegebener Warenkorb – im Shop noch abzuschließen. Wird zur Bestellung, sobald die Bestätigung kommt. */
+  approve(userId: string, a: { shop: string; items: string; amount_cents: number }): Order {
+    const today = isoDay(new Date());
+    const o: Order = { id: id(), user_id: userId, shop: a.shop.trim(), items: a.items.slice(0, 200), amount_cents: a.amount_cents, order_date: today, return_by: null, status: "freigegeben", updated: Date.now() };
+    this.list.push(o);
+    this.save();
+    return o;
+  }
+
+  /** Freigegebene Warenkörbe, die seit `days` Tagen ohne Bestellbestätigung sind. */
+  approvedWithoutConfirmation(days: number, today = isoDay(new Date())): Order[] {
+    return this.list.filter((o) => o.status === "freigegeben" && addDays(o.order_date, days) === today);
+  }
+
   addOrder(userId: string, a: { shop: string; items: string; amount_cents?: number | null; order_date?: string | null; return_days?: number | null }): { order: Order; isNew: boolean } {
     const date = a.order_date || isoDay(new Date());
+    // Bestätigung zu einem freigegebenen Warenkorb (gleicher Shop, letzte 14 Tage) → daraus wird die Bestellung
+    const approved = this.list.filter((o) => o.user_id === userId && o.status === "freigegeben" && addDays(o.order_date, 14) >= date
+      && (key(o.shop).includes(key(a.shop)) || key(a.shop).includes(key(o.shop))))
+      .sort((x, y) => Math.abs((x.amount_cents ?? 0) - (a.amount_cents ?? 0)) - Math.abs((y.amount_cents ?? 0) - (a.amount_cents ?? 0)))[0];
+    if (approved) {
+      Object.assign(approved, {
+        status: "bestellt", order_date: date, amount_cents: a.amount_cents ?? approved.amount_cents, items: a.items.trim() ? a.items.trim().slice(0, 200) : approved.items,
+        return_by: addDays(date, 3 + (a.return_days ?? defaultReturnDays(a.shop))), updated: Date.now(),
+      });
+      this.save();
+      return { order: approved, isNew: false };
+    }
     const dup = this.list.find((o) => o.user_id === userId && key(o.shop) === key(a.shop) && o.order_date === date
       && (o.amount_cents === (a.amount_cents ?? null) || key(o.items) === key(a.items)));
     if (dup) return { order: dup, isNew: false };
@@ -81,6 +107,15 @@ export class Orders {
 
   update(o: Order, patch: Partial<Order>): Order {
     Object.assign(o, patch, { updated: Date.now() });
+    this.save();
+    return o;
+  }
+
+  /** Bestellung entfernen (falsch erkannt oder doppelt). */
+  remove(userId: string, id: string): Order | undefined {
+    const o = this.list.find((x) => x.user_id === userId && x.id === id);
+    if (!o) return undefined;
+    this.list = this.list.filter((x) => x !== o);
     this.save();
     return o;
   }

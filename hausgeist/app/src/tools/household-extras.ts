@@ -15,7 +15,7 @@ export function householdExtraTools(ctx: ToolContext) {
   const u = ctx.user.id;
   return [
     // ── Bestellungen und Rücksendungen ──────────────────────────────────────
-    tool("orders", "Bestellungen mit Rückgabefrist und Status (bestellt, rueckgabe_geplant, zurueckgeschickt, erstattet, behalten). Ohne Filter: offene.", {
+    tool("orders", "Bestellungen mit Rückgabefrist und Status (freigegeben = Warenkorb freigegeben, im Shop noch abzuschließen; bestellt, rueckgabe_geplant, zurueckgeschickt, erstattet, behalten). Ohne Filter: offene.", {
       all: z.boolean().default(false),
     }, safe(async (a) => {
       const list = need(ctx.orders, "Bestellungen").all(u).filter((o) => a.all || !["erstattet", "behalten"].includes(o.status));
@@ -28,7 +28,7 @@ export function householdExtraTools(ctx: ToolContext) {
       amount_eur: z.number().nonnegative().optional(),
       order_date: z.string().optional().describe("JJJJ-MM-TT"),
       return_days: z.number().int().min(0).max(365).optional(),
-      status: z.enum(["bestellt", "rueckgabe_geplant", "zurueckgeschickt", "erstattet", "behalten"]).optional(),
+      status: z.enum(["freigegeben", "bestellt", "rueckgabe_geplant", "zurueckgeschickt", "erstattet", "behalten"]).optional(),
     }, safe(async (a) => {
       const store = need(ctx.orders, "Bestellungen");
       let o = store.find(u, { id: a.id, shop: a.shop, items: a.items, amount_cents: cents(a.amount_eur) });
@@ -70,6 +70,20 @@ export function householdExtraTools(ctx: ToolContext) {
     })),
 
     // ── Steuermappe ─────────────────────────────────────────────────────────
+    tool("order_remove", "Bestellung entfernen – nur wenn falsch erkannt oder doppelt (sonst Status per order_update setzen). id aus orders.", { id: z.string() }, safe(async (a) => {
+      const o = need(ctx.orders, "Bestellungen").remove(u, a.id);
+      return ok(o ? `Entfernt: ${o.shop} – ${o.items}` : "Bestellung nicht gefunden");
+    })),
+    tool("trip_remove", "Reise entfernen (abgesagt, falsch erkannt, doppelt) oder mit booking_id nur eine einzelne Buchung daraus. id/Titel aus trips.", {
+      trip: z.string().optional().describe("id oder Titel der Reise"), booking_id: z.string().optional(),
+    }, safe(async (a) => {
+      const t = need(ctx.trips, "Reisen");
+      if (a.booking_id) return ok(t.removeBooking(u, a.booking_id) ? "Buchung entfernt" : "Buchung nicht gefunden");
+      if (!a.trip) return ok("trip oder booking_id angeben");
+      const r = t.remove(u, a.trip);
+      return ok(r ? `Reise entfernt: ${r.title}` : "Reise nicht gefunden");
+    })),
+
     tool("tax_folder", "Steuermappe eines Jahres: Belege je steuerlicher Kategorie mit Summen und Hinweisen (bei Handwerkern zählt nur der Arbeitsanteil). Keine Steuerberatung – Ordnung und Summen.", {
       year: z.number().int().min(2020).max(2100).default(new Date().getFullYear()),
       details: z.boolean().default(false),

@@ -244,6 +244,25 @@ export function familyTools(ctx: ToolContext) {
       return ok("Erledigt");
     })),
 
+    tool("update_family_task", "Aufgabe ändern (Titel, Fälligkeit, gemeinsam/privat) oder mit delete=true löschen (falsch, doppelt, fällt weg). id aus list_family_tasks.", {
+      id: z.string().uuid(), title: z.string().optional(), due_at: z.string().nullable().optional(), shared: z.boolean().optional(), delete: z.boolean().default(false),
+    }, safe(async (a) => {
+      const scope = `shared.eq.true,owner_id.eq.${ctx.user.id}`;
+      if (a.delete) {
+        const { data, error } = await db().from("family_tasks").delete().eq("id", a.id).or(scope).select("title");
+        if (error) throw error;
+        return ok(data?.length ? `Gelöscht: ${data[0].title}` : "Aufgabe nicht gefunden");
+      }
+      const row: Record<string, unknown> = {};
+      if (a.title) row.title = a.title;
+      if (a.due_at !== undefined) row.due_at = a.due_at;
+      if (a.shared !== undefined) row.shared = a.shared;
+      if (!Object.keys(row).length) return ok("Nichts zu ändern");
+      const { data, error } = await db().from("family_tasks").update(row).eq("id", a.id).or(scope).select("id");
+      if (error) throw error;
+      return ok(data?.length ? "Aufgabe geändert" : "Aufgabe nicht gefunden");
+    })),
+
     tool("remind", "Sofort eine Push-Nachricht an eine Person aus dem Haushalt schicken (für spätere Zeitpunkte create_reminder).", {
       person: z.string().describe("Name laut Nutzerliste"),
       message: z.string(),
@@ -282,6 +301,31 @@ export function familyTools(ctx: ToolContext) {
       const { data, error } = await q;
       if (error) throw error;
       return ok(data ?? []);
+    })),
+
+    tool("update_reminder", "Erinnerung ändern: Text, Zeitpunkt (in_minutes oder at) oder Wiederholung. id aus list_reminders.", {
+      id: z.string().uuid(),
+      message: z.string().optional(),
+      in_minutes: z.number().int().min(1).max(60 * 24 * 30).optional(),
+      at: z.string().optional().describe("ISO-Zeit mit Zeitzone"),
+      repeat: z.enum(["none", "daily", "weekly", "monthly", "yearly"]).optional(),
+    }, safe(async (a) => {
+      const row: Record<string, unknown> = {};
+      if (a.message) row.message = a.message;
+      if (a.repeat) row.repeat = a.repeat;
+      if (a.in_minutes !== undefined || a.at) {
+        const due = a.in_minutes !== undefined ? new Date(Date.now() + a.in_minutes * 60_000) : parseBerlin(a.at!);
+        if (Number.isNaN(due.getTime())) throw new Error("Zeitpunkt nicht lesbar");
+        if (due.getTime() < Date.now() - 60_000) throw new Error("Der Zeitpunkt liegt in der Vergangenheit – für „in X Minuten“ in_minutes verwenden.");
+        row.due_at = due.toISOString();
+      }
+      if (!Object.keys(row).length) return ok("Nichts zu ändern");
+      let q = db().from("reminders").update(row).eq("id", a.id).eq("done", false);
+      if (ctx.user.role === "child") q = q.eq("user_id", ctx.user.id);
+      const { data, error } = await q.select("id, due_at");
+      if (error) throw error;
+      if (!data?.length) return ok("Erinnerung nicht gefunden");
+      return ok(`Geändert${row.due_at ? ` – jetzt ${new Date(data[0].due_at).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" })}` : ""}`);
     })),
 
     tool("cancel_reminder", "Erinnerung löschen.", { id: z.string().uuid() }, safe(async (a) => {

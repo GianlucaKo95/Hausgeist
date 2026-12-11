@@ -112,7 +112,7 @@ export class ApnsClient {
     return { hg_sender: { key, name: p.name, role: p.role, avatar: avatarUrl(this.config.dataDir ?? "/data", key), conversation: tag } };
   }
 
-  async notifyUser(userId: string, title: string, message: string, actions: PushAction[] = [], tag?: string): Promise<boolean> {
+  async notifyUser(userId: string, title: string, message: string, actions: PushAction[] = [], tag?: string, url?: string): Promise<boolean> {
     if (!this.enabled) return false;
     let devices: { token: string; environment: string }[] | null = null;
     try {
@@ -142,6 +142,8 @@ export class ApnsClient {
       ...this.senderInfo(title, tag),
       // Gespräch, das der Hausgeist selbst begonnen hat – Antippen öffnet es direkt
       ...(tag?.startsWith("conv:") ? { hg_conversation: tag.slice(5) } : {}),
+      // Antippen öffnet diesen Link (Warenkorb/Produktseite nach Bestellfreigabe)
+      ...(url ? { hg_url: url } : {}),
     };
     let delivered = false;
     for (const d of devices) {

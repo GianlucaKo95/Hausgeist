@@ -81,6 +81,13 @@ export function startHouseholdWatch(d: Deps): void {
         await push(u, "shopping", "Rücksendung", `Die Rückgabefrist für ${o.items || "deine Bestellung"} bei ${o.shop} endet am ${de(o.return_by!)}. Ist das Paket schon unterwegs? Wenn nicht, suche ich dir das Retourenlabel heraus.`);
       }
     }
+    // Freigegebener Warenkorb ohne Bestellbestätigung nach 2 Tagen: nachfragen
+    for (const o of d.orders.approvedWithoutConfirmation(2, today)) {
+      const u = byId.get(o.user_id);
+      if (u && d.life.once(`freigabe-offen:${o.id}`)) {
+        await push(u, "shopping", "Bestellung abschließen?", `Die Bestellung bei ${o.shop} (${o.items}) hast du freigegeben, eine Bestellbestätigung ist aber nicht angekommen. Noch im Shop abschließen – oder hat es sich erledigt? Dann sag kurz Bescheid, ich trage sie aus.`);
+      }
+    }
     // Erstattungen: Geld da? Sonst nachhaken
     const snaps = d.banking.data.all();
     for (const o of d.orders.awaitingRefund(10, today)) {

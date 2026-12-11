@@ -77,6 +77,9 @@ async function main() {
     inbox.router = topicRouter(config);
     // Nur aufs Handy, wobei man selbst etwas tun muss; Erledigtes kommt abends als Wrap-up (core/push-digest.ts)
     const appSend = async (userId: string, title: string, message: string, acts: { action: string; title: string }[], tag?: string, forceDirect = false): Promise<boolean> => {
+      // „url:…“ = Tippen öffnet diesen Link (z. B. vorbereiteter Warenkorb nach einer Bestellfreigabe) – immer direkt
+      const url = tag?.startsWith("url:") ? tag.slice(4) : undefined;
+      if (url) { tag = undefined; forceDirect = true; }
       // Dieselbe Mitteilung nicht immer wieder (12 Std.)
       // Mit Knöpfen (Freigaben): nur kurz entprellen – gleiche Anfrage zweimal direkt hintereinander
       if (inbox.isDuplicate(userId, title, message, acts.length ? 10 * 60_000 : undefined)) {
@@ -107,7 +110,7 @@ async function main() {
         acts = [{ action: `${FEEDBACK_YES}${h.id}`, title: "Hilfreich" }, { action: `${FEEDBACK_NO}${h.id}`, title: "Nicht nötig" }];
       }
       log.info(`Mitteilung „${title}“ an ${userId.slice(0, 8)}`);
-      return apns.notifyUser(userId, title, message, acts, tag);
+      return apns.notifyUser(userId, title, message, acts, tag, url);
     };
     digest = new PushDigest(config, (u, t, m, d) => appSend(u, t, m, [], undefined, d));
     digest.start();
@@ -166,6 +169,7 @@ async function main() {
   trackDirectApiCosts();
   intake.life = life;
   const orders = new Orders(config.dataDir);
+  actions.orders = orders;
   const trips = new Trips(config.dataDir);
   const tax = new TaxFolder(config.dataDir);
   const spending = new Spending(config.dataDir, config.anthropic_api_key, config.light_model);

@@ -161,30 +161,6 @@ export function shoppingTools(ctx: ToolContext) {
     })),
 
     // ── Preisalarm ─────────────────────────────────────────────────────────
-    tool("create_price_watch", "Preisalarm: täglich prüfen und melden, wenn das Produkt unter den Zielpreis fällt.", {
-      product: z.string().describe("möglichst genaue Produktbezeichnung"),
-      target_euro: z.number().positive(),
-      url: z.string().url().optional().describe("konkrete Produktseite, falls bekannt"),
-    }, safe(async (a) => {
-      requireAdult(ctx);
-      const { error } = await db().from("price_watches").insert({ product: a.product, target_cents: Math.round(a.target_euro * 100), url: a.url ?? null, created_by: ctx.user.id });
-      if (error) throw error;
-      return ok(`Preisalarm für ${a.product} unter ${formatEuro(Math.round(a.target_euro * 100))} angelegt – wird täglich geprüft`);
-    })),
-
-    tool("list_price_watches", "Aktive Preisalarme mit zuletzt gefundenem Preis.", {}, safe(async () => {
-      const { data, error } = await db().from("price_watches").select("id, product, target_cents, last_price_cents, last_shop, last_url, last_checked").eq("active", true);
-      if (error) throw error;
-      return ok(data ?? []);
-    })),
-
-    tool("stop_price_watch", "Preisalarm beenden.", { id: z.string().uuid() }, safe(async (a) => {
-      requireAdult(ctx);
-      await db().from("price_watches").update({ active: false }).eq("id", a.id);
-      return ok("Preisalarm beendet");
-    })),
-
-    // ── Wunschlisten ───────────────────────────────────────────────────────
     tool("add_wish", "Wunsch auf eine Wunschliste setzen (z. B. für Geburtstag oder Weihnachten). Kinder dürfen auf ihre eigene Liste schreiben.", {
       for_person: z.string().optional().describe("Standard: die fragende Person"),
       item: z.string(), url: z.string().url().optional(), price_euro: z.number().nonnegative().optional(), occasion: z.string().optional(),
@@ -227,7 +203,7 @@ export function shoppingTools(ctx: ToolContext) {
     })),
 
     // ── Bestellung ─────────────────────────────────────────────────────────
-    tool("request_order", "Bestellung zur Freigabe vorlegen (Stufe 2). Nach der Freigabe kommt der Warenkorb mit Links; abgeschlossen wird im Shop.", {
+    tool("request_order", "Bestellung zur Freigabe vorlegen (Stufe 2), mit Shop, Preis und je Artikel der Produkt-URL des günstigsten geprüften Angebots. Beim Freigeben öffnet sich beim Nutzer direkt der Warenkorb (Amazon: alle Artikel mit ASIN-Link landen im Warenkorb) bzw. die Produktseite; abgeschlossen wird im Shop. Danach verfolgst du die Bestellung automatisch (Bestellbestätigung → bestellt, Versand, Rückgabefrist); kommt keine Bestätigung, fragt der Hausgeist nach 2 Tagen nach.", {
       shop: z.string(),
       items: z.array(z.object({
         name: z.string(), quantity: z.number().int().min(1), price_euro: z.number().nonnegative(), url: z.string().url().optional(),

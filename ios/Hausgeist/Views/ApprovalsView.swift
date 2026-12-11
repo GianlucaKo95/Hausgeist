@@ -231,12 +231,16 @@ struct ApprovalsView: View {
         await load()
     }
 
+    @Environment(\.openURL) private var openURL
+
     private func decide(action a: ActionApproval, approve: Bool) async {
         working = a.id
         defer { working = nil }
         do {
             let r = try await APIClient(auth: auth).decide(action: a.id, approve: approve)
             info = r.message
+            // Bestellung freigegeben: vorbereiteten Warenkorb direkt öffnen – dort nur noch abschließen
+            if let link = r.url, let url = URL(string: link) { openURL(url) }
         } catch { info = error.localizedDescription }
         await load()
     }

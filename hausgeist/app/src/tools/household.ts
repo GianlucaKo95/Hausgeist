@@ -84,7 +84,8 @@ export function householdTools(ctx: ToolContext) {
       return ok(data ?? []);
     })),
 
-    tool("save_chore", "Haushaltsaufgabe oder Wartung anlegen, z. B. Filterwechsel alle 90 Tage (Stufe 1).", {
+    tool("save_chore", "Haushaltsaufgabe oder Wartung anlegen, z. B. Filterwechsel alle 90 Tage (Stufe 1). Mit id (aus list_chores): bestehende Aufgabe ändern (Titel, Intervall, Termin, Zuständige, Notiz).", {
+      id: z.string().uuid().optional(),
       title: z.string(),
       interval_days: z.number().int().positive().optional(),
       next_due: z.string().describe("JJJJ-MM-TT"),
@@ -96,9 +97,21 @@ export function householdTools(ctx: ToolContext) {
         const { data } = await db().from("users").select("id").ilike("name", a.assignee_name).maybeSingle();
         assignee = data?.id ?? null;
       }
-      const { error } = await db().from("chores").insert({ title: a.title, interval_days: a.interval_days ?? null, next_due: a.next_due, assignee_id: assignee, notes: a.notes ?? null });
+      const row = { title: a.title, interval_days: a.interval_days ?? null, next_due: a.next_due, assignee_id: assignee, notes: a.notes ?? null };
+      if (a.id) {
+        const { data, error } = await db().from("chores").update(row).eq("id", a.id).select("id");
+        if (error) throw error;
+        return ok(data?.length ? "Aufgabe geändert" : "Aufgabe nicht gefunden");
+      }
+      const { error } = await db().from("chores").insert(row);
       if (error) throw error;
       return ok("Aufgabe angelegt");
+    })),
+
+    tool("delete_chore", "Haushaltsaufgabe löschen (fällt weg, doppelt oder falsch).", { id: z.string().uuid() }, safe(async (a) => {
+      const { data, error } = await db().from("chores").delete().eq("id", a.id).select("title");
+      if (error) throw error;
+      return ok(data?.length ? `Gelöscht: ${data[0].title}` : "Aufgabe nicht gefunden");
     })),
 
     tool("complete_chore", "Aufgabe erledigt – bei Wiederholung wird der nächste Termin berechnet.", { id: z.string().uuid() }, safe(async (a) => {

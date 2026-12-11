@@ -9,6 +9,8 @@ import type { HomeAssistant } from "../adapters/homeassistant.js";
 import type { AppleAccounts } from "../adapters/calendar.js";
 import { sendMail } from "../adapters/mail.js";
 import { logger } from "./log.js";
+import type { Orders } from "./orders.js";
+import { asinOf, amazonCartLink } from "../tools/shopping.js";
 
 const log = logger("actions");
 
@@ -78,6 +80,9 @@ export class ActionService {
     private readonly pc?: WindowsPc,
     private readonly fritz?: FritzBox,
   ) {}
+
+  /** Bestellungen (Katrina) – freigegebene Warenkörbe werden dort zur Verfolgung eingetragen. */
+  orders?: Orders;
 
   private async mailboxOwner(name: string): Promise<string | null> {
     const { data } = await db().from("mailboxes").select("owner_id").eq("name", name).maybeSingle();
@@ -149,7 +154,7 @@ export class ActionService {
   }
 
   /** Entscheidung über eine Aktion – aus der HA-Benachrichtigung oder der App. */
-  async decide(user: AppUser, id: string, ok: boolean): Promise<{ ok: boolean; message: string }> {
+  async decide(user: AppUser, id: string, ok: boolean): Promise<{ ok: boolean; message: string; url?: string }> {
     const { data: act } = await db().from("actions").select("*").eq("id", id).maybeSingle();
     if (!act || act.status !== "pending") return { ok: false, message: "Diese Anfrage ist bereits entschieden." };
     if (!(await this.canDecide(user, act))) {
@@ -166,7 +171,8 @@ export class ActionService {
     await audit({ agent: "actions", action: "decision", level: 2, result: ok ? "approved" : "rejected", user_id: user.id, ref_table: "actions", ref_id: id });
     if (!ok) return { ok: true, message: "Abgelehnt" };
     const result = await this.execute(id, user);
-    return { ok: true, message: result };
+    const url = act.kind === "order" && !result.startsWith("Fehler") ? orderUrl(act.payload as OrderPayload) : undefined;
+    return { ok: true, message: result, ...(url ? { url } : {}) };
   }
 
   private async execute(id: string, decider: AppUser, title = "Hausgeist"): Promise<string> {
@@ -174,7 +180,7 @@ export class ActionService {
     if (!act || act.status !== "approved") return "Nicht freigegeben";
     let result: string;
     try {
-      result = await this.run(act.kind as ActionKind, act.payload);
+      result = await this.run(act.kind as ActionKind, act.payload, act.requested_by ?? decider.id);
       await db().from("actions").update({ status: "done", result }).eq("id", id);
       await audit({ agent: "executor", action: act.kind, level: 2, result: "done", user_id: decider.id, ref_table: "actions", ref_id: id });
     } catch (e) {
@@ -183,11 +189,13 @@ export class ActionService {
       await audit({ agent: "executor", action: act.kind, level: 2, result: "failed", user_id: decider.id, ref_table: "actions", ref_id: id, detail: { error: result } });
       log.error(`Aktion ${id} fehlgeschlagen`, e);
     }
-    if (decider.notify_service) await this.ha.notify(decider.notify_service, sender(agentForAction[act.kind] ?? "koordinator", title === "Hausgeist" ? undefined : title), result);
+    // Bestellung: Tippen auf die Mitteilung öffnet den vorbereiteten Warenkorb bzw. die Produktseite
+    const url = act.kind === "order" && !result.startsWith("Fehler") ? orderUrl(act.payload as OrderPayload) : undefined;
+    if (decider.notify_service) await this.ha.notify(decider.notify_service, sender(agentForAction[act.kind] ?? "koordinator", title === "Hausgeist" ? undefined : title), result, [], url ? `url:${url}` : undefined);
     return result;
   }
 
-  private async run(kind: ActionKind, payload: Record<string, unknown>): Promise<string> {
+  private async run(kind: ActionKind, payload: Record<string, unknown>, userId?: string): Promise<string> {
     switch (kind) {
       case "send_mail": {
         const p = payload as unknown as SendMailPayload;
@@ -197,12 +205,15 @@ export class ActionService {
         return `Mail an ${p.to} gesendet: ${p.subject}`;
       }
       case "order": {
-        // Es gibt keine allgemeine Shop-Schnittstelle: Der Warenkorb wird mit
-        // Links zugestellt und als bestellt markiert, sobald er freigegeben ist.
+        // Es gibt keine allgemeine Shop-Schnittstelle: Der vorbereitete Warenkorb (Amazon) bzw. die
+        // Produktseite öffnet sich beim Freigeben; abgeschlossen wird im Shop. Katrina verfolgt die
+        // Bestellung ab jetzt (Bestellbestätigung per Mail → bestellt, dann Versand und Rückgabefrist).
         const p = payload as unknown as OrderPayload;
-        await db().from("orders").insert({ shop: p.shop, items: p.items, total_cents: p.total_cents, status: "ordered" });
-        const links = p.items.map((i) => `${i.quantity}× ${i.name}${i.url ? `: ${i.url}` : ""}`).join("\n");
-        return `Bestellung bei ${p.shop} freigegeben (${formatEuro(p.total_cents)}). Bitte im Shop abschließen:\n${links}`;
+        await db().from("orders").insert({ shop: p.shop, items: p.items, total_cents: p.total_cents, status: "ordered" }).then(() => undefined, () => undefined);
+        if (userId && this.orders) this.orders.approve(userId, { shop: p.shop, items: p.items.map((i) => `${i.quantity}× ${i.name}`).join(", "), amount_cents: p.total_cents });
+        const url = orderUrl(p);
+        const rest = p.items.filter((i) => i.url && i.url !== url).map((i) => `${i.quantity}× ${i.name}: ${i.url}`);
+        return `Bestellung bei ${p.shop} freigegeben (${formatEuro(p.total_cents)}).${url ? " Der Warenkorb öffnet sich – dort nur noch abschließen." : " Bitte im Shop abschließen."}${rest.length ? `\nWeitere Artikel:\n${rest.join("\n")}` : ""}\nSobald die Bestellbestätigung kommt, verfolge ich Versand und Rückgabefrist.`;
       }
       case "ha_service": {
         const p = payload as unknown as HaServicePayload;
@@ -238,4 +249,15 @@ export class ActionService {
       }
     }
   }
+}
+
+/** Was beim Freigeben einer Bestellung geöffnet wird: Amazon-Warenkorb mit allen Artikeln, sonst die erste Produktseite. */
+export function orderUrl(p: OrderPayload): string | undefined {
+  const withUrl = p.items.filter((i) => i.url);
+  const asins = withUrl.map((i) => ({ asin: asinOf(i.url!), qty: i.quantity }));
+  if (asins.length && asins.every((a) => a.asin)) {
+    const dom = /amazon\.([a-z.]+)/.exec(withUrl[0].url!)?.[1] ?? "de";
+    return amazonCartLink(asins as { asin: string; qty: number }[], `amazon.${dom}`);
+  }
+  return withUrl[0]?.url ?? undefined;
 }

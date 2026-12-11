@@ -114,3 +114,21 @@ test("Agentennamen: umbenennen, ersetzen in Texten, Kollision verhindern", async
   n.setAgentName("finance", "");
   assert.equal(n.applyNames("Louis"), "Louis");
 });
+
+test("Bestellfreigabe: Warenkorb-Link und Verfolgung bis zur Bestätigung", async () => {
+  const { orderUrl } = await import("../dist/core/actions.js");
+  const { Orders } = await import("../dist/core/orders.js");
+  const amz = orderUrl({ shop: "Amazon", total_cents: 3000, items: [
+    { name: "A", quantity: 2, price_cents: 1000, url: "https://www.amazon.de/dp/B0ABCDEF12" },
+    { name: "B", quantity: 1, price_cents: 1000, url: "https://www.amazon.de/gp/product/B0XYZXYZ99/ref=x" }] });
+  assert.match(amz, /cart\/add\.html\?ASIN\.1=B0ABCDEF12&Quantity\.1=2&ASIN\.2=B0XYZXYZ99&Quantity\.2=1/);
+  assert.equal(orderUrl({ shop: "Otto", total_cents: 1, items: [{ name: "C", quantity: 1, price_cents: 1, url: "https://www.otto.de/p/123" }] }), "https://www.otto.de/p/123");
+  const o = new Orders(mkdtempSync(join(tmpdir(), "ord-")));
+  const f = o.approve("u1", { shop: "Amazon", items: "2× A", amount_cents: 3000 });
+  assert.equal(f.status, "freigegeben");
+  const r = o.addOrder("u1", { shop: "Amazon.de", items: "A", amount_cents: 2990 });
+  assert.equal(r.isNew, false);
+  assert.equal(r.order.id, f.id);
+  assert.equal(r.order.status, "bestellt");
+  assert.ok(r.order.return_by);
+});
