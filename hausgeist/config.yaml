@@ -58,6 +58,7 @@ schema:
   anthropic_api_key: password
   model: str
   light_model: "str?"
+  chat_model: "list(light|auto|big)?"
   supabase_url: url
   supabase_service_key: password
   supabase_access_token: "password?"

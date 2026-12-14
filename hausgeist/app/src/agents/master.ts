@@ -445,7 +445,11 @@ ${SAFETY}`;
 
     let reply = "";
     let sessionId: string | undefined;
-    const mainModel = (opts.origin ?? "chat") === "chat" && await bigModelAllowed(this.config.daily_budget_usd) ? this.config.model : this.config.light_model;
+    // Kosten: Haiku ist der Normalfall. Das große Modell nur, wenn es sich lohnt – Dokumente/Bilder im Chat,
+    // IT-Fehlersuche (Benjamin) oder ausdrücklich „gründlich“ – und solange das Tagesbudget reicht.
+    const wantsBig = this.config.chat_model === "big"
+      || (this.config.chat_model === "auto" && (attachments.length > 0 || opts.lead === "it" || /\b(gründlich|genau durchdenken|denk (genau|gründlich)|ausführlich analysieren)\b/i.test(message)));
+    const mainModel = (opts.origin ?? "chat") === "chat" && wantsBig && await bigModelAllowed(this.config.daily_budget_usd) ? this.config.model : this.config.light_model;
     const systemPrompt = await this.systemPrompt(user);
     // Schlanker Harvey: als eigener Hauptagent nur mit Weitergabe, Notizen, Selbstverwaltung und Kalender.
     // Die Fachwerkzeuge bleiben im Werkzeugpool und stehen nur den Fach-Agenten zur Verfügung.

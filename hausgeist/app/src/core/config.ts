@@ -101,6 +101,8 @@ export const Options = z.object({
   memory_model: z.string().default("claude-haiku-5-5"),
   /** Günstiges Modell für den Verteiler (Master), einfache Agenten und Routinen. */
   light_model: z.string().default("claude-haiku-5-5"),
+  /** Hauptmodell im Chat: light = immer Haiku, auto = Haiku, nur für Dateien/IT/„gründlich“ das große Modell, big = immer groß */
+  chat_model: z.enum(["light", "auto", "big"]).default("auto"),
   /** Tagesbudget in US-$: darüber läuft alles auf dem kleinen Modell */
   daily_budget_usd: z.number().min(0).default(1),
   /** Harvey sieht nur seine Weitergabe-, Notiz- und Kalenderwerkzeuge (spart die Hälfte der Grundlast je Chat) */
