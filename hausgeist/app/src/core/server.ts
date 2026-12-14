@@ -228,8 +228,8 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
         if (req.method === "PUT") {
           const b = await readBody(req, 4000);
           const domain = String(b.domain ?? "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
-          if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) return json(res, 400, { error: "Shop-Adresse wie otto.de angeben" });
-          if (/(^|\.)amazon\./.test(domain)) return json(res, 400, { error: "Amazon bedient der Shop-Browser nicht." });
+          if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) return json(res, 400, { error: "Adresse wie otto.de angeben" });
+          if (/(^|\.)amazon\./.test(domain)) return json(res, 400, { error: "Amazon bedient der Browser nicht." });
           if (!b.username || !b.password) return json(res, 400, { error: "Benutzername und Passwort fehlen" });
           it.vault.set(user.id, domain, String(b.username), String(b.password));
           return json(res, 200, { ok: true });

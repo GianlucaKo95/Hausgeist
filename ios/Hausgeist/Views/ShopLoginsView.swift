@@ -14,7 +14,7 @@ struct ShopLoginsView: View {
         List {
             Section {
                 if logins.isEmpty {
-                    Text("Noch keine Shops hinterlegt").foregroundStyle(.secondary)
+                    Text("Noch keine Zugänge hinterlegt").foregroundStyle(.secondary)
                 }
                 ForEach(logins, id: \.domain) { l in
                     VStack(alignment: .leading, spacing: 2) {
@@ -25,13 +25,13 @@ struct ShopLoginsView: View {
                         Button("Löschen", role: .destructive) { Task { await remove(l) } }
                     }
                 }
-                Button("Shop hinzufügen", systemImage: "plus") { adding = true }
+                Button("Zugang hinzufügen", systemImage: "plus") { adding = true }
             } footer: {
-                Text("Mit einem Zugang bestellt Katrina nach deiner Freigabe selbst: Sie legt den Warenkorb an und geht bis zur Bestellübersicht. Den Kauf-Knopf drückt der Hausgeist erst nach deiner Freigabe und nur, wenn der Betrag passt. Bezahlt wird mit der Zahlart, die in deinem Shop-Konto hinterlegt ist. Zahlungsdaten gibt der Hausgeist nie ein. Fragt der Shop nach PayPal, einem Code oder einer Sicherheitsprüfung, übernimmst du. Amazon ist ausgenommen.")
+                Text("Mit einem Zugang erledigen die Agenten Dinge auf der Website selbst: bestellen, buchen, Formulare ausfüllen, kündigen, Termine vereinbaren. Verbindliche Knöpfe wie Kaufen, Absenden oder Kündigen drückt der Hausgeist erst nach deiner Freigabe, bei Käufen nur, wenn der Betrag passt. Das Passwort wird verschlüsselt gespeichert und vom Browser direkt eingesetzt, die Agenten sehen es nie. Zahlungsdaten gibt der Hausgeist nie ein. Bei PayPal, einem Bestätigungscode oder einer Sicherheitsprüfung übernimmst du. Amazon ist ausgenommen.")
             }
             if let error { Section { Text(error).foregroundStyle(.red) } }
         }
-        .navigationTitle("Shop-Zugänge")
+        .navigationTitle("Zugänge für Websites")
         .task { await load() }
         .sheet(isPresented: $adding) { AddShopLogin { await load() } }
     }
@@ -63,7 +63,7 @@ private struct AddShopLogin: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Shop, z. B. otto.de", text: $domain)
+                    TextField("Website, z. B. otto.de", text: $domain)
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     TextField("E-Mail oder Benutzername", text: $username)
                         .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -71,7 +71,7 @@ private struct AddShopLogin: View {
                 }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
             }
-            .navigationTitle("Shop hinzufügen")
+            .navigationTitle("Zugang hinzufügen")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }

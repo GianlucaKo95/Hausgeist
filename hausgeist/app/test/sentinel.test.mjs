@@ -46,3 +46,9 @@ test("Tresor: verschlüsselt, Liste ohne Passwort", async () => {
   assert.equal(v.credentials("u1", "login.otto.de").password, "geheim123");
   assert.equal(v.credentials("u2", "otto.de"), null);
 });
+
+test("Sentinel: verbindliche Knöpfe über Käufe hinaus, Cookie/Login frei", () => {
+  for (const t of ["Kündigung absenden", "Jetzt buchen", "Tisch reservieren", "Termin bestätigen", "Antrag einreichen", "Nachricht senden", "Verbindlich anmelden"]) assert.ok(S.isCommitButton(t), t);
+  for (const t of ["Alle Cookies akzeptieren", "Auswahl bestätigen", "Anmelden", "Einloggen", "Weiter", "Suchen", "Zurück"]) assert.ok(!S.isCommitButton(t), t);
+  assert.ok(S.navigationAllowed(["vodafone.de", "vodafone-login.de"], "https://www.vodafone-login.de/x"));
+});

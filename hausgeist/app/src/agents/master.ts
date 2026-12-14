@@ -21,7 +21,7 @@ import { logger } from "../core/log.js";
 import type { ToolContext } from "../tools/context.js";
 import { financeTools } from "../tools/finance.js";
 import { documentTools } from "../tools/documents.js";
-import { shopBrowserTools } from "../tools/shop-browser.js";
+import { webBrowserTools } from "../tools/shop-browser.js";
 import { shoppingTools } from "../tools/shopping.js";
 import { mailTools } from "../tools/mail.js";
 import { householdTools } from "../tools/household.js";
@@ -98,6 +98,15 @@ const SAFETY = `Regeln für alle Agenten:
 - Stufe 3 (Bankdaten/IBAN ändern, Konten oder Postfächer löschen, Passwörter) gibt es nicht. Lehne ab.
 - Antworte auf Deutsch, kurz und konkret.`;
 
+/** Für Agenten mit Browser: selbst erledigen statt Links schicken – Sentinel sichert ab. */
+const BROWSER_RULES = `Browser: Mit web_open & Co. bedienst du Websites selbst (echter Browser, Anmeldung über den Tresor mit web_login – Zugänge: web_logins).
+Erledige Web-Aufgaben selbst, statt dem Nutzer Links zu schicken: Formulare ausfüllen, Kündigungen beim Anbieter, Termine/Reservierungen,
+Buchungen, Zählerstände melden, Bestellungen. Fülle nur mit Angaben aus, die vom Nutzer oder aus seinen Unterlagen stammen; fehlt etwas, frag.
+Verbindliche Knöpfe (Kaufen, Absenden, Buchen, Kündigen, Reservieren …) drückst du nie: Auf der letzten Seite davor rufst du web_ready
+mit Kennung, Titel und den wichtigsten abgeschickten Angaben (bei Kosten mit Betrag) – der Nutzer gibt in der App frei, dann drückt der
+Hausgeist den Knopf selbst und meldet die Bestätigung. Meldet ein Werkzeug „STOPP“ (CAPTCHA, Code, Bezahlseite, fremde Domain), brichst du ab
+und gibst dem Nutzer den Link mit, um selbst weiterzumachen. Zahlungsdaten gibst du nie ein. Am Ende web_close.`;
+
 const SUBAGENTS: Record<string, { description: string; prompt: string; server: string; extraTools?: string[]; model?: string }> = {
   finance: {
     description: "Finanzen: Kontostände und Umsätze (lesend), regelmäßige Zahlungen/Abos, ob eine Zahlung angekommen ist, Rechnungen, Überweisungen zur Freigabe (auch ohne Rechnung und aus Fotos), Ausgaben nach Kategorien (spending) mit Ausreißern, Budgets, Zahlungsfristen, Vertragsverzeichnis mit Kündigungsfristen und Preischeck (Wechsel vorbereiten), offene Freigaben, Konten und Zahlungsempfänger. Außerdem Fondsmanager des Alpaca-Paper-Depots (Aktien analysieren, handeln, Wochenbericht).",
@@ -141,12 +150,12 @@ Vor JEDER Bestellung (Warenkorb-Link, Produktlink oder request_order) machst du 
    Preis, Versand und Verfügbarkeit von jetzt statt aus dem Suchergebnis. Gleiche über die EAN ab, dass es dasselbe Produkt ist. In der Tabelle markierst du geprüfte Preise mit „✓ geprüft“, nur aus der Suche stammende
    mit „laut Suche“. Lässt ein Shop das Lesen nicht zu, nimmst du den nächsten.
 6. Erst dann bestellen:
-   - Shop außer Amazon und Shop-Browser vorhanden (shop_open): Du bestellst selbst. shop_open mit der Produktseite, in den Warenkorb,
-     zur Kasse, bei Bedarf shop_login (Zugänge: shop_logins), Lieferadresse/Versand wählen, bis zur Bestellübersicht mit Gesamtbetrag.
-     Dort shop_checkout_ready mit der Kennung des Kauf-Knopfs – das legt dem Nutzer die Bestellung mit dem echten Betrag zur Freigabe vor,
+   - Shop außer Amazon und Browser vorhanden (web_open): Du bestellst selbst. web_open mit der Produktseite, in den Warenkorb,
+     zur Kasse, bei Bedarf web_login (Zugänge: web_logins), Lieferadresse/Versand wählen, bis zur Bestellübersicht mit Gesamtbetrag.
+     Dort web_ready mit der Kennung des Kauf-Knopfs, items und total_euro – das legt dem Nutzer die Bestellung mit dem echten Betrag zur Freigabe vor,
      nach der Freigabe kauft der Hausgeist selbst. Den Kauf-Knopf drückst du nie. Zahlungsdaten gibst du nie ein: Ist im Shop-Konto keine
      Zahlart hinterlegt, verlangt der Shop eine fremde Bezahlseite (PayPal, Klarna …), ein CAPTCHA oder einen Code, oder meldet Sentinel
-     STOPP, dann brichst du ab und nimmst request_order (Nutzer schließt selbst ab). Danach shop_close.
+     STOPP, dann brichst du ab und nimmst request_order (Nutzer schließt selbst ab). Danach web_close.
    - Amazon: amazon_cart_link bzw. request_order mit ASIN-Links.
 Wartet der Nutzer auf einen besseren Preis („sag Bescheid, wenn es günstiger wird“), richtest du price_watch mit den Produktseiten
 mehrerer Shops (und EAN) ein – das läuft täglich ohne Kosten und meldet Zielpreis oder echten Tiefpreis. Für Deals/Gutscheine: deals.
@@ -379,16 +388,18 @@ ${SAFETY}`;
     const ctx: ToolContext = { ...this.base, user, origin: opts.origin ?? "chat" };
     const childAllowed = new Set(["family", "shopping", "research", "tv"]);
     const as = (t: unknown[]) => t as AnyTool[];
+    // Browser mit Sentinel für alle Fach-Agenten (Erwachsene): Kaufen, Buchen, Formulare, Kündigungen, Termine
+    const web = (agent: string) => (ctx.shopBrowser && user.role !== "child" ? webBrowserTools(ctx, agent) : []);
     const all: Record<string, AnyTool[]> = {
-      finance: as([...financeTools(ctx), ...(user.role === "admin" ? fundChatTools(ctx) : [])]),
-      documents: as([...documentTools(ctx), viewUploadTool(ctx)]),
-      shopping: as([...shoppingTools(ctx), viewUploadTool(ctx), reverseImageSearchTool(ctx), ...(ctx.shopBrowser && user.role !== "child" ? shopBrowserTools(ctx) : [])]),
-      mail: as(mailTools(ctx, "private", "communication")),
-      household: as(householdTools(ctx)),
+      finance: as([...financeTools(ctx), ...(user.role === "admin" ? fundChatTools(ctx) : []), ...web("finance")]),
+      documents: as([...documentTools(ctx), viewUploadTool(ctx), ...web("document")]),
+      shopping: as([...shoppingTools(ctx), viewUploadTool(ctx), reverseImageSearchTool(ctx), ...web("shopping")]),
+      mail: as([...mailTools(ctx, "private", "communication"), ...web("communication")]),
+      household: as([...householdTools(ctx), ...web("household")]),
       tv: as(tvTools(ctx)),
-      family: as(familyTools(ctx)),
-      business: as([...mailTools(ctx, "business", "business"), ...githubTools(ctx)]),
-      research: as([...researchTools(ctx), viewUploadTool(ctx), reverseImageSearchTool(ctx), bookingTool(ctx)]),
+      family: as([...familyTools(ctx), ...web("family")]),
+      business: as([...mailTools(ctx, "business", "business"), ...githubTools(ctx), ...web("business")]),
+      research: as([...researchTools(ctx), viewUploadTool(ctx), reverseImageSearchTool(ctx), bookingTool(ctx), ...web("research")]),
       master: as([...memoryTools(ctx), ...noteTools(ctx)]),
       selbst: as(selfTools(ctx)),
       leben: as([...lifeTools(ctx), ...householdExtraTools(ctx)]),
@@ -411,7 +422,7 @@ ${SAFETY}`;
       if (!toolsets[def.server]) continue; // z. B. IT-Agent nur für den Admin
       agents[key] = {
         description: `${agentLabel(key)} – ${def.description}`,
-        prompt: `${def.prompt}${tuning.promptFor(key, user.id)}\n\n${voiceFor(key)}\n\nDu arbeitest für ${user.name} (${user.role}). Aktuelle Zeit: ${nowBerlin()} (Europe/Berlin) – verlass dich darauf, nicht auf Zeiten aus früheren Nachrichten.\n\n${MINDSET}\nDein Ergebnis geht an Harvey, den Koordinator: liefere das Ergebnis, was du zusätzlich erledigt hast und welche Folgeschritte du siehst (auch solche außerhalb deines Fachgebiets).\n\n${SAFETY}`,
+        prompt: `${def.prompt}${tuning.promptFor(key, user.id)}\n\n${voiceFor(key)}\n\nDu arbeitest für ${user.name} (${user.role}). Aktuelle Zeit: ${nowBerlin()} (Europe/Berlin) – verlass dich darauf, nicht auf Zeiten aus früheren Nachrichten.\n\n${MINDSET}\nDein Ergebnis geht an Harvey, den Koordinator: liefere das Ergebnis, was du zusätzlich erledigt hast und welche Folgeschritte du siehst (auch solche außerhalb deines Fachgebiets).${toolsets[def.server]?.some((t) => (t as { name: string }).name === "web_open") ? `\n\n${BROWSER_RULES}` : ""}\n\n${SAFETY}`,
         // Zusätzlich lesender Mail-Zugriff für Louis und Mike: Rechnungen/Belege aus Mails selbst holen
         tools: [...names(def.server), ...names("selbst"), ...(def.extraTools ?? []),
           // Lebenswissen (Menschen, Geschenke, Geräte, Garantien) für alle, die damit zu tun haben

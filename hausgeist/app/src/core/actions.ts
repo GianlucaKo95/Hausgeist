@@ -56,6 +56,10 @@ export interface BookingPayload {
   guests: string;
   total_cents: number | null;
   options: { provider: string; price_euro?: number; url: string }[];
+  /** Vom Browser vorbereiteter verbindlicher Schritt */
+  checkout_id?: string;
+  details?: string;
+  button?: string;
   notes?: string | null;
 }
 
@@ -105,7 +109,7 @@ export class ActionService {
     const ha = kind === "ha_service" ? (payload as HaServicePayload) : null;
     // Autopilot: selbst beauftragt (Chat/Wecker) und erlaubt → sofort ausführen, danach Mitteilung „Erledigt“
     // Käufe über den Shop-Browser nie per Autopilot – immer mit Freigabe
-    const auto = kind === "order" && (payload as { checkout_id?: string }).checkout_id ? { allowed: false } : autopilotAllows(this.config.autopilot, meta.requestedBy, { kind, amount_cents: amount, mailbox_owner_id: owner, domain: ha?.domain, entity_id: ha?.entity_id }, meta.origin);
+    const auto = (kind === "order" || kind === "booking") && (payload as { checkout_id?: string }).checkout_id ? { allowed: false } : autopilotAllows(this.config.autopilot, meta.requestedBy, { kind, amount_cents: amount, mailbox_owner_id: owner, domain: ha?.domain, entity_id: ha?.entity_id }, meta.origin);
     const { data, error } = await db()
       .from("actions")
       .insert({
@@ -197,7 +201,7 @@ export class ActionService {
     }
     // Bestellung: Tippen auf die Mitteilung öffnet den vorbereiteten Warenkorb bzw. die Produktseite
     const url = needsOrderLink(act.kind, act.payload as OrderPayload, result) ? orderUrl(act.payload as OrderPayload) : undefined;
-    if (decider.notify_service) await this.ha.notify(decider.notify_service, sender(agentForAction[act.kind] ?? "koordinator", title === "Hausgeist" ? undefined : title), result, [], url ? `url:${url}` : undefined);
+    if (decider.notify_service) await this.ha.notify(decider.notify_service, sender((act.payload?.checkout_id && act.agent) || agentForAction[act.kind] || "koordinator", title === "Hausgeist" ? undefined : title), result, [], url ? `url:${url}` : undefined);
     return result;
   }
 
@@ -240,8 +244,14 @@ export class ActionService {
         return `${p.domain}.${p.service} für ${p.entity_id} ausgeführt`;
       }
       case "booking": {
-        // Keine automatische Buchung mit Zahlungsdaten: Die Person bucht über den Link.
         const p = payload as unknown as BookingPayload;
+        // Vom Browser vorbereitet (Buchung, Formular, Kündigung, Termin): Hausgeist drückt den Knopf selbst
+        if (p.checkout_id && this.shopBrowser) {
+          const r = await this.shopBrowser.complete(p.checkout_id, p.total_cents);
+          if (r.ok) return r.message;
+          return `Nicht abgeschickt – ${r.message}${r.url ? ` Bitte hier selbst abschließen: ${r.url}` : ""}`;
+        }
+        // Keine automatische Buchung mit Zahlungsdaten: Die Person bucht über den Link.
         await db().from("family_tasks").insert({ title: `Buchung abschließen: ${p.title} (${p.checkin}–${p.checkout})`, shared: true, due_at: null });
         const links = p.options.map((o) => `${o.provider}: ${o.url}`).join("\n");
         return `Buchung ${p.title} freigegeben. Bitte hier abschließen:\n${links}`;

@@ -49,7 +49,7 @@ struct SettingsView: View {
                     }
                     if me?.role != "child" {
                         NavigationLink { ShopLoginsView() } label: {
-                            HGIconLabel(title: "Shop-Zugänge", symbol: "cart.fill", color: Persona.key("shopping").color)
+                            HGIconLabel(title: "Zugänge für Websites", symbol: "key.fill", color: Persona.key("shopping").color)
                         }
                     }
                     Toggle(isOn: $shareLocation) {

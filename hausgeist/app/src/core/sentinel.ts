@@ -30,12 +30,12 @@ export function isBlockedShop(url: string): boolean {
 }
 
 /** Darf der Browser diese Seite als Hauptseite öffnen? */
-export function navigationAllowed(domain: string, url: string): boolean {
+export function navigationAllowed(domain: string | string[], url: string): boolean {
   if (/^(about:blank|data:)/.test(url)) return true;
   if (!/^https:\/\//i.test(url)) return false;
   const h = hostOf(url);
   if (isBlockedShop(url)) return false;
-  return h === domain || h.endsWith(`.${domain}`);
+  return (Array.isArray(domain) ? domain : [domain]).some((d) => h === d || h.endsWith(`.${d}`));
 }
 
 /** Knopf, der einen Kauf auslöst (kostenpflichtig bestellen, jetzt kaufen, bezahlen …). */
@@ -44,6 +44,18 @@ export function isBuyButton(text: string): boolean {
   if (!t || t.length > 80) return false;
   if (/warenkorb|merkzettel|wunschliste|zur kasse|weiter|in den korb|vormerken/.test(t)) return false;
   return /zahlungspflichtig|kostenpflichtig|kaufen|jetzt bezahlen|bezahlen und|bestellung (abschicken|absenden|aufgeben|abschließen)|jetzt bestellen|^bestellen$|place order|buy now|pay now|complete (order|purchase)|submit order/.test(t);
+}
+
+/**
+ * Knopf, der etwas Verbindliches auslöst – Kauf, aber auch Absenden, Buchen, Kündigen, Reservieren, Anmelden zu etwas.
+ * Cookie-Banner und Login-Knöpfe zählen nicht.
+ */
+export function isCommitButton(text: string): boolean {
+  if (isBuyButton(text)) return true;
+  const t = text.replace(/\s+/g, " ").trim().toLowerCase();
+  if (!t || t.length > 80) return false;
+  if (/cookie|auswahl|einstellungen|akzeptieren|ablehnen|zustimmen und weiter|alle erlauben|suchen|filter|weiter$|zurück|abbrechen|schließen|^anmelden$|^einloggen$|^login$|log in|sign in/.test(t)) return false;
+  return /absenden|abschicken|^senden$|nachricht senden|anfrage senden|verbindlich|buchen|kündigen|kündigung|reservieren|reservierung bestätigen|termin (bestätigen|buchen|vereinbaren)|bestätigen$|einreichen|beantragen|übermitteln|anmeldung abschließen|registrierung abschließen|widerruf|vertrag abschließen|submit|confirm|book now|reserve|cancel (subscription|contract|membership)/.test(t);
 }
 
 export interface FieldInfo { type?: string; name?: string; id?: string; autocomplete?: string; label?: string }
