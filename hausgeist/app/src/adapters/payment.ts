@@ -543,7 +543,8 @@ export class FinTSProvider implements PaymentProvider {
             return await super.accounts();
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
-            if (!/9370|9075|9076|3076/.test(msg)) throw tagStep(e, "Kontenliste");
+            // 9040 „Authentifizierung des Einreichers fehlt“ (DKB): HKSPA ist laut HIPINS TAN-pflichtig → HKTAN(4) mitschicken
+            if (!/9370|9075|9076|3076|9040/.test(msg)) throw tagStep(e, "Kontenliste");
             log.info(`Kontenliste: Bank verlangt HKTAN (${msg.match(/\[\d{4}\]/g)?.join(" ") ?? "?"}) – neuer Versuch mit HKTAN`);
             this.spaNeedsTan = true; // nochmal, diesmal mit HKTAN zur Kontenliste
           }
