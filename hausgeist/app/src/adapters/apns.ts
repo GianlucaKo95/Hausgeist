@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { connect, type ClientHttp2Session } from "node:http2";
 import { createPrivateKey, sign, type KeyObject } from "node:crypto";
 import type { Config } from "../core/config.js";
-import { db , invalidateUsers } from "../core/db.js";
+import { db, invalidateUsers, audit } from "../core/db.js";
 import { logger } from "../core/log.js";
 
 const log = logger("push");
@@ -67,15 +67,35 @@ export class ApnsClient {
     const existing = this.sessions.get(host);
     if (existing && !existing.closed && !existing.destroyed) return existing;
     const s = connect(host);
-    s.on("error", (e) => log.warn("APNs-Verbindung", e));
-    s.on("close", () => this.sessions.delete(host));
+    s.on("error", (e) => { log.warn("APNs-Verbindung", e); this.drop(host, s); });
+    s.on("goaway", () => this.drop(host, s));
+    s.on("close", () => { if (this.sessions.get(host) === s) this.sessions.delete(host); });
+    // Unbenutzte Verbindung nach 10 Min. schließen – nach einer Zwangstrennung (FRITZ!Box nachts) hängt sie sonst tot herum
+    s.setTimeout(10 * 60_000, () => this.drop(host, s));
     this.sessions.set(host, s);
     return s;
   }
 
-  private send(deviceToken: string, env: string, payload: unknown, collapseId?: string, background = false): Promise<{ status: number; reason?: string }> {
+  private drop(host: string, s: ClientHttp2Session) {
+    if (this.sessions.get(host) === s) this.sessions.delete(host);
+    if (!s.destroyed) s.destroy();
+  }
+
+  /** Senden; bei Verbindungsfehler/Zeitüberschreitung einmal mit frischer Verbindung wiederholen. */
+  private async send(deviceToken: string, env: string, payload: unknown, collapseId?: string, background = false): Promise<{ status: number; reason?: string }> {
+    const r = await this.sendOnce(deviceToken, env, payload, collapseId, background);
+    if (r.status !== 0) return r;
+    log.warn(`APNs: ${r.reason ?? "keine Antwort"} – neue Verbindung, zweiter Versuch`);
+    return this.sendOnce(deviceToken, env, payload, collapseId, background);
+  }
+
+  private sendOnce(deviceToken: string, env: string, payload: unknown, collapseId?: string, background = false): Promise<{ status: number; reason?: string }> {
+    const host = env === "sandbox" ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com";
+    let sess: ClientHttp2Session;
+    try { sess = this.session(env); } catch (e) { return Promise.resolve({ status: 0, reason: e instanceof Error ? e.message : String(e) }); }
     return new Promise((resolve) => {
-      const req = this.session(env).request({
+      const fail = (reason: string) => { this.drop(host, sess); resolve({ status: 0, reason }); };
+      const req = sess.request({
         ":method": "POST",
         ":path": `/3/device/${deviceToken}`,
         authorization: `bearer ${this.token()}`,
@@ -93,8 +113,8 @@ export class ApnsClient {
         try { reason = body ? (JSON.parse(body) as { reason?: string }).reason : undefined; } catch { /* leer */ }
         resolve({ status, reason });
       });
-      req.on("error", (e) => resolve({ status: 0, reason: e.message }));
-      req.setTimeout(15_000, () => { req.close(); resolve({ status: 0, reason: "timeout" }); });
+      req.on("error", (e) => fail(e.message));
+      req.setTimeout(10_000, () => { req.close(); fail("timeout"); });
       req.end(JSON.stringify(payload));
     });
   }
@@ -155,6 +175,8 @@ export class ApnsClient {
         log.info("Abgemeldetes Gerät entfernt");
       } else {
         log.warn(`Push fehlgeschlagen (${r.status} ${r.reason ?? ""})`);
+        // Sichtbar machen (Systemstatus): sonst merkt niemand, dass Mitteilungen nicht ankommen
+        void audit({ agent: "push", action: "push_failed", level: 1, user_id: userId, result: `${r.status} ${r.reason ?? ""}`.trim(), detail: { title: title.slice(0, 80) } }).catch(() => undefined);
       }
     }
     return delivered;
