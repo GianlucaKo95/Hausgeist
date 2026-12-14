@@ -59,6 +59,8 @@ schema:
   model: str
   light_model: "str?"
   chat_model: "list(light|auto|big)?"
+  shop_browser: "bool?"
+  shop_browser_max_eur: "int(10,5000)?"
   supabase_url: url
   supabase_service_key: password
   supabase_access_token: "password?"

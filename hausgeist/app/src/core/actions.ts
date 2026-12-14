@@ -30,6 +30,9 @@ export interface OrderPayload {
   items: { name: string; quantity: number; price_cents: number; url?: string | null }[];
   total_cents: number;
   note?: string | null;
+  /** Vom Shop-Browser vorbereitete Bestellung */
+  checkout_id?: string;
+  checkout_url?: string;
 }
 export interface HaServicePayload {
   domain: string;
@@ -83,6 +86,8 @@ export class ActionService {
 
   /** Bestellungen (Katrina) – freigegebene Warenkörbe werden dort zur Verfolgung eingetragen. */
   orders?: Orders;
+  /** Shop-Browser: bei vorbereiteten Bestellungen drückt die Freigabe den Kauf-Knopf selbst */
+  shopBrowser?: import("../adapters/shop-browser.js").ShopBrowser;
 
   private async mailboxOwner(name: string): Promise<string | null> {
     const { data } = await db().from("mailboxes").select("owner_id").eq("name", name).maybeSingle();
@@ -99,7 +104,8 @@ export class ActionService {
     const owner = kind === "send_mail" ? await this.mailboxOwner((payload as SendMailPayload).mailbox) : null;
     const ha = kind === "ha_service" ? (payload as HaServicePayload) : null;
     // Autopilot: selbst beauftragt (Chat/Wecker) und erlaubt → sofort ausführen, danach Mitteilung „Erledigt“
-    const auto = autopilotAllows(this.config.autopilot, meta.requestedBy, { kind, amount_cents: amount, mailbox_owner_id: owner, domain: ha?.domain, entity_id: ha?.entity_id }, meta.origin);
+    // Käufe über den Shop-Browser nie per Autopilot – immer mit Freigabe
+    const auto = kind === "order" && (payload as { checkout_id?: string }).checkout_id ? { allowed: false } : autopilotAllows(this.config.autopilot, meta.requestedBy, { kind, amount_cents: amount, mailbox_owner_id: owner, domain: ha?.domain, entity_id: ha?.entity_id }, meta.origin);
     const { data, error } = await db()
       .from("actions")
       .insert({
@@ -171,7 +177,7 @@ export class ActionService {
     await audit({ agent: "actions", action: "decision", level: 2, result: ok ? "approved" : "rejected", user_id: user.id, ref_table: "actions", ref_id: id });
     if (!ok) return { ok: true, message: "Abgelehnt" };
     const result = await this.execute(id, user);
-    const url = act.kind === "order" && !result.startsWith("Fehler") ? orderUrl(act.payload as OrderPayload) : undefined;
+    const url = needsOrderLink(act.kind, act.payload as OrderPayload, result) ? orderUrl(act.payload as OrderPayload) : undefined;
     return { ok: true, message: result, ...(url ? { url } : {}) };
   }
 
@@ -190,7 +196,7 @@ export class ActionService {
       log.error(`Aktion ${id} fehlgeschlagen`, e);
     }
     // Bestellung: Tippen auf die Mitteilung öffnet den vorbereiteten Warenkorb bzw. die Produktseite
-    const url = act.kind === "order" && !result.startsWith("Fehler") ? orderUrl(act.payload as OrderPayload) : undefined;
+    const url = needsOrderLink(act.kind, act.payload as OrderPayload, result) ? orderUrl(act.payload as OrderPayload) : undefined;
     if (decider.notify_service) await this.ha.notify(decider.notify_service, sender(agentForAction[act.kind] ?? "koordinator", title === "Hausgeist" ? undefined : title), result, [], url ? `url:${url}` : undefined);
     return result;
   }
@@ -209,6 +215,19 @@ export class ActionService {
         // Produktseite öffnet sich beim Freigeben; abgeschlossen wird im Shop. Katrina verfolgt die
         // Bestellung ab jetzt (Bestellbestätigung per Mail → bestellt, dann Versand und Rückgabefrist).
         const p = payload as unknown as OrderPayload;
+        // Vom Shop-Browser vorbereitet: Hausgeist schließt selbst ab (Sentinel prüft Betrag gegen die Freigabe)
+        if (p.checkout_id && this.shopBrowser) {
+          const r = await this.shopBrowser.complete(p.checkout_id, p.total_cents);
+          if (r.ok) {
+            if (userId && this.orders) this.orders.addOrder(userId, { shop: p.shop, items: p.items.map((i) => `${i.quantity}× ${i.name}`).join(", "), amount_cents: p.total_cents });
+            await db().from("orders").insert({ shop: p.shop, items: p.items, total_cents: p.total_cents, status: "ordered" }).then(() => undefined, () => undefined);
+            return `${r.message} Ich verfolge Versand und Rückgabefrist.`;
+          }
+          // Nicht gekauft – Übergabe: Bestellseite öffnen, dort selbst abschließen
+          if (userId && this.orders) this.orders.approve(userId, { shop: p.shop, items: p.items.map((i) => `${i.quantity}× ${i.name}`).join(", "), amount_cents: p.total_cents });
+          if (r.url) p.checkout_url = r.url;
+          return `Nicht gekauft – ${r.message} Die Bestellseite öffnet sich, dort bitte selbst abschließen.`;
+        }
         await db().from("orders").insert({ shop: p.shop, items: p.items, total_cents: p.total_cents, status: "ordered" }).then(() => undefined, () => undefined);
         if (userId && this.orders) this.orders.approve(userId, { shop: p.shop, items: p.items.map((i) => `${i.quantity}× ${i.name}`).join(", "), amount_cents: p.total_cents });
         const url = orderUrl(p);
@@ -253,6 +272,7 @@ export class ActionService {
 
 /** Was beim Freigeben einer Bestellung geöffnet wird: Amazon-Warenkorb mit allen Artikeln, sonst die erste Produktseite. */
 export function orderUrl(p: OrderPayload): string | undefined {
+  if (p.checkout_url) return p.checkout_url;
   const withUrl = p.items.filter((i) => i.url);
   const asins = withUrl.map((i) => ({ asin: asinOf(i.url!), qty: i.quantity }));
   if (asins.length && asins.every((a) => a.asin)) {
@@ -260,4 +280,10 @@ export function orderUrl(p: OrderPayload): string | undefined {
     return amazonCartLink(asins as { asin: string; qty: number }[], `amazon.${dom}`);
   }
   return withUrl[0]?.url ?? undefined;
+}
+
+/** Link nach der Freigabe nur, wenn der Nutzer selbst abschließen muss (nicht nach einem Browser-Kauf). */
+function needsOrderLink(kind: string, p: OrderPayload, result: string): boolean {
+  if (kind !== "order" || result.startsWith("Fehler")) return false;
+  return !p.checkout_id || result.startsWith("Nicht gekauft");
 }

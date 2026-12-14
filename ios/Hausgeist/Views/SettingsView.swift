@@ -47,6 +47,11 @@ struct SettingsView: View {
                     NavigationLink { MemoriesView() } label: {
                         HGIconLabel(title: "Was der Hausgeist über mich weiß", symbol: "brain", color: Persona.harvey.color)
                     }
+                    if me?.role != "child" {
+                        NavigationLink { ShopLoginsView() } label: {
+                            HGIconLabel(title: "Shop-Zugänge", symbol: "cart.fill", color: Persona.key("shopping").color)
+                        }
+                    }
                     Toggle(isOn: $shareLocation) {
                         HGIconLabel(title: "Standort für Erinnerungen", symbol: "location.fill", color: Persona.key("family").color)
                     }

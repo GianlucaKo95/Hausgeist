@@ -9,6 +9,8 @@ import { initContractExtras } from "./core/contract-extras.js";
 import { trackDirectApiCosts } from "./core/api-cost.js";
 import { startLifeWatch } from "./core/life-watch.js";
 import { Orders } from "./core/orders.js";
+import { ShopVault } from "./core/shop-vault.js";
+import { ShopBrowser } from "./adapters/shop-browser.js";
 import { Trips } from "./core/trips.js";
 import { TaxFolder } from "./core/tax-folder.js";
 import { Spending } from "./core/spending.js";
@@ -170,6 +172,10 @@ async function main() {
   intake.life = life;
   const orders = new Orders(config.dataDir);
   actions.orders = orders;
+  // Shop-Browser mit Sentinel (alle Shops außer Amazon); nur wenn Chromium im Add-on ist und eingeschaltet
+  const shopVault = new ShopVault(config.dataDir);
+  const shopBrowser = config.shop_browser && ShopBrowser.available() ? new ShopBrowser(config.dataDir, shopVault, config.shop_browser_max_eur * 100) : undefined;
+  actions.shopBrowser = shopBrowser;
   const trips = new Trips(config.dataDir);
   const tax = new TaxFolder(config.dataDir);
   const spending = new Spending(config.dataDir, config.anthropic_api_key, config.light_model);
@@ -218,7 +224,7 @@ async function main() {
   const saveSettings = async (patch: Record<string, unknown>) => { await settingsRef?.update(patch); };
   const banking = new BankSync(config, fints);
   executor.banking = banking;
-  const base = { life, orders, trips, tax, spending, priceWatch, fund, parcels, config, ha, calendar, paperless, actions, finance, intake, shopping, fritz, pc, positions, tv, alpaca, intraday, saveSettings, proactive, banking };
+  const base = { shopBrowser, shopVault, life, orders, trips, tax, spending, priceWatch, fund, parcels, config, ha, calendar, paperless, actions, finance, intake, shopping, fritz, pc, positions, tv, alpaca, intraday, saveSettings, proactive, banking };
   const master = new MasterAgent(config, base);
   masterRef = master;
   startLifeWatch(life, ha, () => masterRef);
@@ -261,7 +267,7 @@ async function main() {
     if (changed.includes("fritzbox")) fritz.reset();
     if (changed.includes("bring")) bring.reset();
   });
-  startServer(config, master, finance, actions, ha, settings, fints, { fritz, pc, positions, bring, tv, calendar, proactive, banking });
+  startServer(config, master, finance, actions, ha, settings, fints, { fritz, pc, positions, bring, tv, calendar, proactive, banking, vault: shopVault });
   routines.start();
 
   log.info(`Hausgeist läuft (Zahlungsmodus: ${payments.name})`);

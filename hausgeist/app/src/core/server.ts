@@ -122,7 +122,7 @@ async function userFromSupabaseToken(token: string): Promise<AppUser | null> {
  * - App: Authorization: Bearer <Supabase-Access-Token>
  * - Ingress: Home Assistant setzt X-Remote-User-Id.
  */
-export function startServer(config: Config, master: MasterAgent, finance: FinanceAgent, actions: ActionService, ha: HomeAssistant, settings: SettingsStore, fints: FinTSProvider, it: { fritz: FritzBox; pc: WindowsPc; positions: Positions; bring: BringClient; tv: TvHub; calendar?: CalendarHub; proactive?: ProactiveHub; banking?: BankSync }): void {
+export function startServer(config: Config, master: MasterAgent, finance: FinanceAgent, actions: ActionService, ha: HomeAssistant, settings: SettingsStore, fints: FinTSProvider, it: { fritz: FritzBox; pc: WindowsPc; positions: Positions; bring: BringClient; tv: TvHub; calendar?: CalendarHub; proactive?: ProactiveHub; banking?: BankSync; vault?: import("./shop-vault.js").ShopVault }): void {
   const proactiveHub = it.proactive;
   const resolveUser = async (req: IncomingMessage): Promise<AppUser | null> => {
     const auth = req.headers.authorization ?? "";
@@ -219,6 +219,24 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
       // ── Bilder des Agenten-Teams (auf dem Pi unter /data/avatars) ─────────
       if (req.method === "GET" && path.endsWith("/api/team")) {
         return json(res, 200, { avatars: teamAvatars(config.dataDir), names: Object.fromEntries(Object.entries(AGENT_PERSONAS).map(([k, p]) => [k, p.name])), defaults: DEFAULT_NAMES });
+      }
+      // Shop-Zugänge (eigene, für den Shop-Browser). Passwörter gehen nur hinein, nie heraus.
+      if (path.endsWith("/api/shop-logins") || path.includes("/api/shop-logins/")) {
+        if (!it.vault) return json(res, 503, { error: "Shop-Browser nicht verfügbar" });
+        if (user.role === "child") return json(res, 403, { error: "Nur für Erwachsene" });
+        if (req.method === "GET") return json(res, 200, { logins: it.vault.list(user.id) });
+        if (req.method === "PUT") {
+          const b = await readBody(req, 4000);
+          const domain = String(b.domain ?? "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
+          if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) return json(res, 400, { error: "Shop-Adresse wie otto.de angeben" });
+          if (/(^|\.)amazon\./.test(domain)) return json(res, 400, { error: "Amazon bedient der Shop-Browser nicht." });
+          if (!b.username || !b.password) return json(res, 400, { error: "Benutzername und Passwort fehlen" });
+          it.vault.set(user.id, domain, String(b.username), String(b.password));
+          return json(res, 200, { ok: true });
+        }
+        const dm = path.match(/\/api\/shop-logins\/([a-z0-9.-]+)$/);
+        if (req.method === "DELETE" && dm) return json(res, 200, { ok: it.vault.remove(user.id, dm[1]) });
+        return json(res, 405, { error: "Methode nicht erlaubt" });
       }
       const nameMatch = path.match(/\/api\/team\/([a-z]{2,20})\/name$/);
       if (req.method === "PUT" && nameMatch && Object.hasOwn(AGENT_PERSONAS, nameMatch[1])) {

@@ -21,6 +21,7 @@ import { logger } from "../core/log.js";
 import type { ToolContext } from "../tools/context.js";
 import { financeTools } from "../tools/finance.js";
 import { documentTools } from "../tools/documents.js";
+import { shopBrowserTools } from "../tools/shop-browser.js";
 import { shoppingTools } from "../tools/shopping.js";
 import { mailTools } from "../tools/mail.js";
 import { householdTools } from "../tools/household.js";
@@ -139,7 +140,14 @@ Vor JEDER Bestellung (Warenkorb-Link, Produktlink oder request_order) machst du 
 5. Die drei günstigsten Angebote prüfst du direkt auf der Produktseite des Shops mit price_check (eigener Preisdienst, sonst WebFetch):
    Preis, Versand und Verfügbarkeit von jetzt statt aus dem Suchergebnis. Gleiche über die EAN ab, dass es dasselbe Produkt ist. In der Tabelle markierst du geprüfte Preise mit „✓ geprüft“, nur aus der Suche stammende
    mit „laut Suche“. Lässt ein Shop das Lesen nicht zu, nimmst du den nächsten.
-6. Erst dann den Link der Empfehlung (Amazon: amazon_cart_link) bzw. request_order.
+6. Erst dann bestellen:
+   - Shop außer Amazon und Shop-Browser vorhanden (shop_open): Du bestellst selbst. shop_open mit der Produktseite, in den Warenkorb,
+     zur Kasse, bei Bedarf shop_login (Zugänge: shop_logins), Lieferadresse/Versand wählen, bis zur Bestellübersicht mit Gesamtbetrag.
+     Dort shop_checkout_ready mit der Kennung des Kauf-Knopfs – das legt dem Nutzer die Bestellung mit dem echten Betrag zur Freigabe vor,
+     nach der Freigabe kauft der Hausgeist selbst. Den Kauf-Knopf drückst du nie. Zahlungsdaten gibst du nie ein: Ist im Shop-Konto keine
+     Zahlart hinterlegt, verlangt der Shop eine fremde Bezahlseite (PayPal, Klarna …), ein CAPTCHA oder einen Code, oder meldet Sentinel
+     STOPP, dann brichst du ab und nimmst request_order (Nutzer schließt selbst ab). Danach shop_close.
+   - Amazon: amazon_cart_link bzw. request_order mit ASIN-Links.
 Wartet der Nutzer auf einen besseren Preis („sag Bescheid, wenn es günstiger wird“), richtest du price_watch mit den Produktseiten
 mehrerer Shops (und EAN) ein – das läuft täglich ohne Kosten und meldet Zielpreis oder echten Tiefpreis. Für Deals/Gutscheine: deals.
 Amazon: Amazon-Seiten kannst du nicht lesen (Amazon sperrt automatische Abrufe) – such Produkte per Websuche („site:amazon.de …“),
@@ -374,7 +382,7 @@ ${SAFETY}`;
     const all: Record<string, AnyTool[]> = {
       finance: as([...financeTools(ctx), ...(user.role === "admin" ? fundChatTools(ctx) : [])]),
       documents: as([...documentTools(ctx), viewUploadTool(ctx)]),
-      shopping: as([...shoppingTools(ctx), viewUploadTool(ctx), reverseImageSearchTool(ctx)]),
+      shopping: as([...shoppingTools(ctx), viewUploadTool(ctx), reverseImageSearchTool(ctx), ...(ctx.shopBrowser && user.role !== "child" ? shopBrowserTools(ctx) : [])]),
       mail: as(mailTools(ctx, "private", "communication")),
       household: as(householdTools(ctx)),
       tv: as(tvTools(ctx)),

@@ -52,6 +52,9 @@ export interface ToolContext {
   /** Lebenswissen: Menschen, Geschenke, Geräte, Garantien, Fristen. */
   life?: LifeKnowledge;
   orders?: Orders;
+  /** Echter Browser für Shops außer Amazon (mit Sentinel) */
+  shopBrowser?: import("../adapters/shop-browser.js").ShopBrowser;
+  shopVault?: import("../core/shop-vault.js").ShopVault;
   trips?: Trips;
   tax?: TaxFolder;
   spending?: Spending;
