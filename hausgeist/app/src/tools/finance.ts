@@ -91,7 +91,7 @@ export function financeTools(ctx: ToolContext) {
         try {
           const { fresh, snapshot } = await banking.syncOne(r, {
             wait: true,
-            hooks: { onBankApproval: async (text) => { if (ctx.user.notify_service) await ctx.ha.notify(ctx.user.notify_service, sender("finance", "Banking-App öffnen"), `${r.label}: ${text}`); } },
+            hooks: { onBankApproval: async (text) => { if (ctx.user.notify_service) await ctx.ha.notify(ctx.user.notify_service, sender("finance", "Banking-App öffnen"), `${r.label}: ${text}`).catch(() => undefined); /* Hinweis ist nur Komfort – Abruf läuft weiter, Freigabe geht auch ohne Push */ } },
           });
           out.push(`${r.label}: ${snapshot.balance ? euro(snapshot.balance.booked_cents) : "Kontostand unbekannt"}, ${fresh.length} neue Buchungen`);
         } catch (e) {

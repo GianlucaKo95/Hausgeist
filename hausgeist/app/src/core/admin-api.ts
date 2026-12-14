@@ -731,7 +731,7 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       const me = (await listUsers()).find((u) => u.id === user.id);
       d.banking.syncOne(acc, {
         wait: true,
-        hooks: { onBankApproval: async (text) => { job.approval = true; if (me?.notify_service) await d.ha.notify(me.notify_service, sender("finance", "Banking-App öffnen"), `${acc.label}: ${text}`); } },
+        hooks: { onBankApproval: async (text) => { job.approval = true; if (me?.notify_service) await d.ha.notify(me.notify_service, sender("finance", "Banking-App öffnen"), `${acc.label}: ${text}`).catch(() => undefined); /* Hinweis ist nur Komfort – Abruf läuft weiter, Freigabe geht auch ohne Push */ } },
       })
         .then((r) => { job.status = "done"; job.result = { fresh: r.fresh.length, balance_cents: r.snapshot.balance?.booked_cents ?? null }; })
         .catch((e) => { job.status = "error"; job.error = e instanceof Error ? e.message : String(e); });
@@ -859,7 +859,7 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
           const r = await d.fints.test(bank, blz!, { login, pin, url: body.url || saved?.url }, {
             onBankApproval: async (text) => {
               onApproval?.();
-              if (me?.notify_service) await d.ha.notify(me.notify_service, sender("finance", "Banking-App öffnen"), `${bankInfo(config, bank).name}: ${text}`);
+              if (me?.notify_service) await d.ha.notify(me.notify_service, sender("finance", "Banking-App öffnen"), `${bankInfo(config, bank).name}: ${text}`).catch(() => undefined); /* Hinweis ist nur Komfort – Abruf läuft weiter, Freigabe geht auch ohne Push */
             },
           });
           // Gespeicherter Zugang mit denselben Angaben: gefundene Konten gleich übernehmen
