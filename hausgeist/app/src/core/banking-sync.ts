@@ -9,7 +9,7 @@ import { NeedsApprovalError, fintsTrail, fintsWire, type FinTSProvider, type Tra
 import { BankingData, anomalies, findRecurring, priceIncrease, findPayments, businessDaysBetween, counterpartyKey, type Recurring, type AccountSnapshot } from "./banking-data.js";
 import { bankInfo } from "./banks.js";
 import { logger } from "./log.js";
-import { visibleAccounts } from "./hidden-accounts.js";
+import { autoSyncEnabled, visibleAccounts } from "./hidden-accounts.js";
 
 const log = logger("umsaetze");
 
@@ -92,6 +92,8 @@ export class BankSync {
     // Ein Zugang nach dem anderen – Banken mögen keine parallelen Dialoge
     for (const acc of accounts) {
       if (blocked.has(acc.bank)) continue;
+      // Automatische Aktualisierung für dieses Konto ausgeschaltet → nur auf Wunsch
+      if (!autoSyncEnabled(acc.id)) continue;
       try {
         freshBy[acc.id] = (await this.syncOne(acc)).fresh;
       } catch (e) {

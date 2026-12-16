@@ -322,6 +322,8 @@ struct BankAccount: Codable, Identifiable, Hashable {
     var match_names: [String]
     var is_default: Bool
     var hidden: Bool? = nil
+    /// Im Hintergrund automatisch aktualisieren (nil = ältere Add-on-Version → an)
+    var auto_sync: Bool? = nil
 }
 
 struct BankAccountSave: Encodable {
@@ -332,6 +334,7 @@ struct BankAccountSave: Encodable {
     var match_names: [String]
     var is_default: Bool
     var hidden: Bool
+    var auto_sync: Bool
 }
 
 struct Payee: Codable, Identifiable, Hashable {

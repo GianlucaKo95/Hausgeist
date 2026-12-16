@@ -28,7 +28,7 @@ import type { HomeAssistant } from "../adapters/homeassistant.js";
 import { activity, startedAt } from "./log.js";
 import { contractExtra, matchRecurring, monthlyOf, removeContractExtra, setContractExtra } from "./contract-extras.js";
 import { spentToday } from "./cost-budget.js";
-import { isHiddenAccount, isRemovedAccount, isRemovedIban, markRemoved, setHiddenAccount, unmarkRemoved } from "./hidden-accounts.js";
+import { autoSyncEnabled, isHiddenAccount, isRemovedAccount, isRemovedIban, markRemoved, setAutoSync, setHiddenAccount, unmarkRemoved } from "./hidden-accounts.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 type ReadBody = (req: IncomingMessage) => Promise<Record<string, unknown>>;
@@ -227,6 +227,8 @@ const AccountBody = z.object({
   is_default: z.boolean().default(false),
   /** Vom Hausgeist nicht beachten (keine Zahlungen, Umsätze, Kontostände). */
   hidden: z.boolean().optional(),
+  /** Im Hintergrund automatisch aktualisieren (aus = nur per „Jetzt aktualisieren“). */
+  auto_sync: z.boolean().optional(),
 });
 
 const ContractBody = z.object({
@@ -555,7 +557,7 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       requireAdult(user);
       const { data, error } = await db().from("accounts").select("*").order("label");
       if (error) throw error;
-      const rows = (data ?? []).filter((a) => (!a.holder_id || a.holder_id === user.id) && !isRemovedAccount(a.id)).map((a) => ({ ...a, hidden: isHiddenAccount(a.id) }));
+      const rows = (data ?? []).filter((a) => (!a.holder_id || a.holder_id === user.id) && !isRemovedAccount(a.id)).map((a) => ({ ...a, hidden: isHiddenAccount(a.id), auto_sync: autoSyncEnabled(a.id) }));
       json(res, 200, user.role === "admin" ? rows : rows.filter((a) => a.holder_id === user.id));
       return true;
     }
@@ -576,7 +578,7 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       const iban = normalizeIban(b.iban);
       if (b.bank && !loginUsable(config, b.bank, holder, users)) throw new HttpError(403, "Dieser Bankzugang gehört jemand anderem.");
       // Standardkonto: eins unter den gemeinsamen Konten und je Person eins unter ihren persönlichen
-      const { hidden, ...body } = b;
+      const { hidden, auto_sync, ...body } = b;
       // Ein ausgeblendetes Konto kann kein Standardkonto sein
       const isDefault = b.is_default === true && hidden !== true;
       if (isDefault) {
@@ -592,6 +594,7 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       const savedId = accRoute[1] ?? (saved as { id: string }[] | null)?.[0]?.id;
       if (!accRoute[1]) unmarkRemoved(iban);
       if (savedId && hidden !== undefined) setHiddenAccount(savedId, hidden);
+      if (savedId && auto_sync !== undefined) setAutoSync(savedId, auto_sync);
       await audit({ agent: "admin", action: "account_saved", level: 1, result: b.label, user_id: user.id });
       json(res, 200, { ok: true });
       return true;

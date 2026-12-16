@@ -8,7 +8,7 @@ import { join } from "node:path";
 let file = "/data/hidden-accounts.json";
 let cache: Set<string> | null = null;
 
-export function initHiddenAccounts(dataDir: string): void { file = join(dataDir, "hidden-accounts.json"); cache = null; removedCache = null; }
+export function initHiddenAccounts(dataDir: string): void { file = join(dataDir, "hidden-accounts.json"); cache = null; removedCache = null; manualCache = null; }
 
 export function hiddenAccounts(): Set<string> {
   if (!cache) { try { cache = new Set(JSON.parse(readFileSync(file, "utf8"))); } catch { cache = new Set(); } }
@@ -63,3 +63,20 @@ export function unmarkRemoved(iban: string): void {
 
 export function isRemovedAccount(id: string): boolean { return removed().ids.includes(id); }
 export function isRemovedIban(iban: string): boolean { return removed().ibans.includes(iban); }
+
+/**
+ * Konten ohne automatische Aktualisierung: werden im Hintergrund nicht abgerufen (z. B. weil die Bank jedes Mal
+ * eine Freigabe in der Banking-App will). „Jetzt aktualisieren“ in der App und „Umsätze abrufen“ gehen weiterhin.
+ */
+let manualCache: Set<string> | null = null;
+const manualFile = () => file.replace(/hidden-accounts\.json$/, "manual-sync-accounts.json");
+function manual(): Set<string> {
+  if (!manualCache) { try { manualCache = new Set(JSON.parse(readFileSync(manualFile(), "utf8"))); } catch { manualCache = new Set(); } }
+  return manualCache;
+}
+export function autoSyncEnabled(id: string): boolean { return !manual().has(id); }
+export function setAutoSync(id: string, on: boolean): void {
+  const s = manual();
+  if (on) s.delete(id); else s.add(id);
+  try { writeFileSync(manualFile(), JSON.stringify([...s])); } catch { /* egal */ }
+}
