@@ -132,6 +132,21 @@ export class ApnsClient {
     return { hg_sender: { key, name: p.name, role: p.role, avatar: avatarUrl(this.config.dataDir ?? "/data", key), conversation: tag } };
   }
 
+  /**
+   * Selbsttest: stille Hintergrund-Mitteilung an die Geräte dieser Person (erscheint nicht auf dem Bildschirm).
+   * Prüft Schlüssel, Verbindung zu Apple und Gerätekennung – ohne den Nutzer zu stören.
+   */
+  async probe(userId: string): Promise<{ ok: boolean; detail: string }> {
+    if (!this.enabled) return { ok: true, detail: "App-Push nicht eingerichtet" };
+    const { data } = await db().from("push_devices").select("token, environment").eq("user_id", userId);
+    if (!data?.length) return { ok: false, detail: "kein Gerät registriert – App einmal öffnen" };
+    const res = await Promise.all(data.map((d) => this.send(d.token as string, d.environment as string, { aps: { "content-available": 1 }, hg_probe: 1 }, undefined, true)));
+    const bad = res.filter((r) => r.status !== 200);
+    return bad.length === res.length
+      ? { ok: false, detail: `Apple antwortet ${bad.map((r) => `${r.status} ${r.reason ?? ""}`.trim()).join(", ")}` }
+      : { ok: true, detail: `${res.length - bad.length}/${res.length} Geräte erreichbar` };
+  }
+
   async notifyUser(userId: string, title: string, message: string, actions: PushAction[] = [], tag?: string, url?: string): Promise<boolean> {
     if (!this.enabled) return false;
     let devices: { token: string; environment: string }[] | null = null;

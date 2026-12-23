@@ -10,6 +10,7 @@ import { trackDirectApiCosts } from "./core/api-cost.js";
 import { startLifeWatch } from "./core/life-watch.js";
 import { Orders } from "./core/orders.js";
 import { ShopVault } from "./core/shop-vault.js";
+import { SelfTest } from "./core/self-test.js";
 import { ShopBrowser } from "./adapters/shop-browser.js";
 import { Trips } from "./core/trips.js";
 import { TaxFolder } from "./core/tax-folder.js";
@@ -267,8 +268,11 @@ async function main() {
     if (changed.includes("fritzbox")) fritz.reset();
     if (changed.includes("bring")) bring.reset();
   });
-  startServer(config, master, finance, actions, ha, settings, fints, { fritz, pc, positions, bring, tv, calendar, proactive, banking, vault: shopVault });
+  // Selbsttest: meldet sich, wenn etwas still ausfällt (Push, Datenbank, HA, Planer, Banken, Speicher)
+  const selfTest = new SelfTest(config.dataDir, ha, { apns: apns.enabled ? apns : undefined, banking, schedulerTick: () => routines.lastTick });
+  startServer(config, master, finance, actions, ha, settings, fints, { fritz, pc, positions, bring, tv, calendar, proactive, banking, vault: shopVault, selfTest });
   routines.start();
+  selfTest.start();
 
   log.info(`Hausgeist läuft (Zahlungsmodus: ${payments.name})`);
 }

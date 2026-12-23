@@ -161,7 +161,11 @@ export class Routines {
     if (this.config.daily_brief && now.time >= this.config.daily_brief) this.lastDaily.brief = now.date;
   }
 
+  /** Für den Selbsttest: wann der Planer zuletzt lief. */
+  lastTick = Date.now();
+
   private async tick(): Promise<void> {
+    this.lastTick = Date.now();
     const now = berlinNow();
     if (this.dbWatch && Date.now() - this.lastDbCheck >= 60_000) {
       this.lastDbCheck = Date.now();

@@ -17,21 +17,26 @@ const CHROMIUM = [process.env.HG_CHROMIUM ?? "", "/usr/bin/chromium-browser", "/
 export class SentinelStop extends Error {}
 
 export interface PreparedCheckout {
-  id: string; user_id: string; domain: string; allowed: string[]; url: string; buy_text: string;
+  id: string; sid: string; user_id: string; domain: string; allowed: string[]; url: string; buy_text: string;
   /** Betrag auf der Seite (nur bei Käufen bzw. kostenpflichtigen Buchungen) */
   total_cents: number | null;
   purchase: boolean; created: number;
 }
 
-interface Session { userId: string; domain: string; allowed: string[]; ctx: BrowserContext; page: Page; refs: number; idle?: NodeJS.Timeout; blocked?: { url: string; why: string } }
+interface Session { sid: string; userId: string; domain: string; allowed: string[]; page: Page; refs: number; idle?: NodeJS.Timeout; blocked?: { url: string; why: string } }
 
 /**
  * Echter Browser (Chromium, headless) auf dem Pi – je Nutzer ein eigenes, dauerhaftes Profil, damit Anmeldung
  * und Warenkorb erhalten bleiben. Er gibt sich als das aus, was er ist (kein Verschleiern), und jede Aktion
- * geht durch Sentinel. Immer nur eine Sitzung gleichzeitig (Leistung des Pi).
+ * geht durch Sentinel. Mehrere Agenten arbeiten parallel in eigenen Tabs (höchstens MAX_TABS, Leistung des Pi).
  */
+const MAX_TABS = 3;
+
 export class ShopBrowser {
-  private session?: Session;
+  /** Je Person ein dauerhaftes Browser-Profil (Anmeldungen), darin je Agent ein eigener Tab */
+  private readonly contexts = new Map<string, Promise<BrowserContext>>();
+  private readonly sessions = new Map<string, Session>();
+  private readonly byPage = new WeakMap<Page, Session>();
   private readonly prepared = new Map<string, PreparedCheckout>();
 
   constructor(private readonly dataDir: string, private readonly vault: ShopVault, private readonly maxCents: number) {}
@@ -47,20 +52,29 @@ export class ShopBrowser {
    * Website öffnen. `also` = weitere Domains, die für diese Aufgabe dazugehören (z. B. Login-Seite eines Anbieters
    * auf eigener Domain). Bezahlseiten (PayPal & Co.) und Amazon bleiben immer gesperrt.
    */
-  async open(userId: string, url: string, also: string[] = []): Promise<string> {
+  async open(sid: string, userId: string, url: string, also: string[] = []): Promise<string> {
     if (isBlockedShop(url)) throw new SentinelStop("Amazon bedient der Browser nicht – dort öffnet sich nach der Freigabe der Warenkorb, und du schließt selbst ab.");
     if (!/^https:\/\//i.test(url)) throw new SentinelStop("Nur https-Seiten");
     const domain = shopDomain(url);
     const extra = also.map((d) => shopDomain(d.includes("://") ? d : `https://${d}`)).filter((d) => d && !isBlockedShop(`https://${d}`) && !isPaymentProvider(`https://${d}`));
-    const s = this.session;
-    if (!s || s.userId !== userId || !s.allowed.includes(domain)) await this.start(userId, domain, extra);
+    const s = this.sessions.get(sid);
+    if (!s || s.userId !== userId || !s.allowed.includes(domain)) await this.start(sid, userId, domain, extra);
     else for (const d of extra) if (!s.allowed.includes(d)) s.allowed.push(d);
-    await this.goto(url);
-    return this.view();
+    await this.goto(sid, url);
+    return this.view(sid);
   }
 
-  private async start(userId: string, domain: string, extra: string[] = []) {
-    await this.close();
+  private context(userId: string): Promise<BrowserContext> {
+    let c = this.contexts.get(userId);
+    if (!c) {
+      c = this.launch(userId);
+      this.contexts.set(userId, c);
+      c.catch(() => this.contexts.delete(userId));
+    }
+    return c;
+  }
+
+  private async launch(userId: string): Promise<BrowserContext> {
     const exe = CHROMIUM.find((p) => existsSync(p));
     if (!exe) throw new Error("Chromium ist im Add-on nicht installiert");
     const { chromium } = await import("playwright-core");
@@ -70,48 +84,67 @@ export class ShopBrowser {
       executablePath: exe, headless: true, locale: "de-DE", timezoneId: "Europe/Berlin",
       viewport: { width: 1280, height: 900 }, ignoreHTTPSErrors: process.env.HG_TEST === "1", args: ["--no-sandbox", "--disable-dev-shm-usage"],
     });
-    // Sentinel: Hauptnavigation nur innerhalb der Shop-Domain. Bilder, Skripte, CDNs dürfen laden.
+    // Sentinel: Hauptnavigation je Tab nur innerhalb der Domains seiner Aufgabe. Bilder, Skripte, CDNs dürfen laden.
     await ctx.route("**/*", async (route) => {
       const req = route.request();
-      if (req.isNavigationRequest() && req.frame() === req.frame().page().mainFrame() && !navigationAllowed(this.session?.allowed ?? [domain], req.url())) {
+      const frame = req.frame();
+      const sess = this.byPage.get(frame.page());
+      if (req.isNavigationRequest() && frame === frame.page().mainFrame() && !navigationAllowed(sess?.allowed ?? [], req.url())) {
         const why = isPaymentProvider(req.url()) ? "bezahlseite" : "fremde_domain";
         void this.note(userId, "blocked_navigation", why, { url: req.url().slice(0, 200) });
-        if (this.session) this.session.blocked = { url: req.url(), why };
+        if (sess) sess.blocked = { url: req.url(), why };
         return route.abort("blockedbyclient");
       }
       return route.continue();
     });
-    const page = ctx.pages()[0] ?? await ctx.newPage();
+    ctx.on("close", () => this.contexts.delete(userId));
+    // Leere Starttabs schließen – jeder Agent bekommt seinen eigenen
+    for (const pg of ctx.pages()) if (!this.byPage.has(pg)) await pg.close().catch(() => undefined);
+    return ctx;
+  }
+
+  private async start(sid: string, userId: string, domain: string, extra: string[] = []) {
+    await this.closeTab(sid);
+    // Zu viele Tabs: den am längsten unbenutzten schließen (wartende Formulare nur, wenn es nicht anders geht)
+    if (this.sessions.size >= MAX_TABS) {
+      const waiting = new Set([...this.prepared.values()].map((c) => c.sid));
+      const victim = [...this.sessions.keys()].find((k) => !waiting.has(k)) ?? [...this.sessions.keys()][0];
+      await this.closeTab(victim);
+    }
+    const ctx = await this.context(userId);
+    const page = await ctx.newPage();
     page.setDefaultTimeout(20_000);
-    this.session = { userId, domain, allowed: [domain, ...extra], ctx, page, refs: 0 };
-    log.info(`Browser gestartet für ${[domain, ...extra].join(", ")}`);
+    const sess: Session = { sid, userId, domain, allowed: [domain, ...extra], page, refs: 0 };
+    this.sessions.set(sid, sess);
+    this.byPage.set(page, sess);
+    page.on("close", () => { if (this.sessions.get(sid) === sess) this.sessions.delete(sid); });
+    log.info(`Browser-Tab ${sid.split(":").pop()} für ${[domain, ...extra].join(", ")} (${this.sessions.size} offen)`);
   }
 
-  private touch() {
-    const s = this.session;
-    if (!s) return;
+  private touch(s: Session) {
     if (s.idle) clearTimeout(s.idle);
-    // Wartet ein vorbereitetes Formular auf Freigabe, bleibt der Browser länger offen (Eingaben gehen sonst verloren)
-    const waiting = [...this.prepared.values()].some((c) => !c.purchase && c.user_id === s.userId);
-    s.idle = setTimeout(() => void this.close(), (waiting ? 90 : 10) * 60_000);
+    // Wartet ein vorbereitetes Formular auf Freigabe, bleibt der Tab länger offen (Eingaben gehen sonst verloren)
+    const waiting = [...this.prepared.values()].some((c) => c.sid === s.sid && !c.purchase);
+    s.idle = setTimeout(() => void this.closeTab(s.sid), (waiting ? 90 : 10) * 60_000);
   }
 
-  private need(): Session {
-    if (!this.session) throw new Error("Keine Seite geöffnet – erst web_open");
-    this.touch();
-    return this.session;
+  private need(sid: string): Session {
+    const s = this.sessions.get(sid);
+    if (!s) throw new Error("Keine Seite geöffnet – erst web_open");
+    this.touch(s);
+    return s;
   }
 
-  private async goto(url: string) {
-    const s = this.need();
+  private async goto(sid: string, url: string) {
+    const s = this.need(sid);
     if (!navigationAllowed(s.allowed, url)) throw new SentinelStop(`Sentinel: ${url} liegt außerhalb dieser Aufgabe (${s.allowed.join(", ")}). Gehört die Seite dazu, mit web_open und also öffnen.`);
     await s.page.goto(url, { waitUntil: "domcontentloaded" });
     await s.page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => undefined);
   }
 
   /** Seite für Katrina: Text (gekürzt) und bedienbare Elemente mit Kennung. Passwort- und Zahlungsfelder ohne Inhalt. */
-  async view(): Promise<string> {
-    const s = this.need();
+  async view(sid: string): Promise<string> {
+    const s = this.need(sid);
     const p = s.page;
     const human = needsHuman(await p.content(), await p.innerText("body").catch(() => ""));
     if (human) throw new SentinelStop(`Sentinel: ${human} – das muss ein Mensch erledigen. Übergib an den Nutzer mit dem Link: ${p.url()}`);
@@ -147,17 +180,17 @@ export class ShopBrowser {
     return pw && pw.length >= 4 ? out.split(pw).join("•••") : out;
   }
 
-  private async el(ref: string) {
-    const s = this.need();
+  private async el(sid: string, ref: string) {
+    const s = this.need(sid);
     if (!/^e\d+$/.test(ref)) throw new Error("Ungültige Kennung");
     const loc = s.page.locator(`[data-hg="${ref}"]`).first();
     if (!(await loc.count())) throw new Error(`${ref} nicht mehr auf der Seite – web_view neu laden`);
     return loc;
   }
 
-  async click(ref: string): Promise<string> {
-    const s = this.need();
-    const loc = await this.el(ref);
+  async click(sid: string, ref: string): Promise<string> {
+    const s = this.need(sid);
+    const loc = await this.el(sid, ref);
     const text = (await loc.innerText().catch(() => "")) || (await loc.inputValue().catch(() => "")) || (await loc.getAttribute("value")) || "";
     if (isCommitButton(text)) {
       await this.note(s.userId, "blocked_commit", "ohne_freigabe", { text });
@@ -177,35 +210,35 @@ export class ShopBrowser {
         ? `Sentinel: Weiterleitung zur Bezahlseite ${new URL(b.url).hostname} gesperrt – Zahlung dort macht der Nutzer selbst. Abbrechen und dem Nutzer den Link geben (bei Bestellungen request_order).`
         : `Sentinel: Link führt aus dem Shop heraus (${new URL(b.url).hostname}) – gesperrt.`);
     }
-    return this.view();
+    return this.view(sid);
   }
 
-  async type(ref: string, value: string): Promise<string> {
-    const loc = await this.el(ref);
+  async type(sid: string, ref: string, value: string): Promise<string> {
+    const loc = await this.el(sid, ref);
     const info = await loc.evaluate((e) => {
       const i = e as HTMLInputElement;
       return { type: i.type, name: i.name, id: i.id, autocomplete: i.autocomplete, label: i.labels?.[0]?.innerText ?? e.getAttribute("aria-label") ?? "" };
     });
     const b = fieldBlocked(info);
     if (b) throw new SentinelStop(b === "passwort" ? "Sentinel: Passwortfeld – dafür web_login." : "Sentinel: Zahlungsdaten gibt der Hausgeist nie ein. Zahlung im Shop-Konto hinterlegen oder an den Nutzer übergeben.");
-    await loc.fill(value.slice(0, 200));
+    await loc.fill(value.slice(0, 2000));
     return "ok";
   }
 
-  async select(ref: string, option: string): Promise<string> {
-    const loc = await this.el(ref);
+  async select(sid: string, ref: string, option: string): Promise<string> {
+    const loc = await this.el(sid, ref);
     await loc.selectOption({ label: option }).catch(() => loc.selectOption(option));
-    return this.view();
+    return this.view(sid);
   }
 
   /** Anmeldung mit den Zugangsdaten aus dem Tresor – Katrina sieht sie nie. */
-  async login(userRef: string, passRef: string): Promise<string> {
-    const s = this.need();
+  async login(sid: string, userRef: string, passRef: string): Promise<string> {
+    const s = this.need(sid);
     const host = new URL(s.page.url()).hostname;
     const cred = this.vault.credentials(s.userId, host) ?? this.vault.credentials(s.userId, s.domain);
     if (!cred) throw new SentinelStop(`Für ${s.domain} ist kein Zugang hinterlegt. Der Nutzer kann ihn in der App unter Einstellungen → Zugänge für Websites eintragen.`);
-    const u = await this.el(userRef);
-    const p = await this.el(passRef);
+    const u = await this.el(sid, userRef);
+    const p = await this.el(sid, passRef);
     if ((await p.getAttribute("type")) !== "password") throw new SentinelStop("Sentinel: Das zweite Feld ist kein Passwortfeld.");
     await u.fill(cred.username);
     await p.fill(cred.password);
@@ -213,16 +246,16 @@ export class ShopBrowser {
     await s.page.waitForLoadState("domcontentloaded").catch(() => undefined);
     await s.page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => undefined);
     await this.note(s.userId, "login", "ok", { domain: s.domain });
-    return this.view();
+    return this.view(sid);
   }
 
   /**
    * Letzte Seite vor dem verbindlichen Schritt ist erreicht: Knopf (und bei Käufen den Betrag) prüfen, für die Freigabe festhalten.
    * expectedCents: Betrag, den der Agent auf der Seite sieht (Pflicht bei Käufen, sonst nur wenn etwas kostet).
    */
-  async prepare(buyRef: string, expectedCents: number | null): Promise<PreparedCheckout> {
-    const s = this.need();
-    const loc = await this.el(buyRef);
+  async prepare(sid: string, buyRef: string, expectedCents: number | null): Promise<PreparedCheckout> {
+    const s = this.need(sid);
+    const loc = await this.el(sid, buyRef);
     const text = ((await loc.innerText().catch(() => "")) || (await loc.getAttribute("value")) || "").trim();
     if (!isCommitButton(text)) throw new SentinelStop(`Sentinel: „${text}“ ist kein Absende-/Kauf-Knopf – erst bis zur letzten Seite vor dem verbindlichen Schritt gehen.`);
     const page = await s.page.innerText("body");
@@ -240,9 +273,9 @@ export class ShopBrowser {
     const pw = this.vault.credentials(s.userId, s.domain)?.password;
     const raw = s.page.url();
     const url = pw && (raw.includes(pw) || raw.includes(encodeURIComponent(pw))) ? raw.split("?")[0] : raw;
-    const c: PreparedCheckout = { id: randomUUID(), user_id: s.userId, domain: s.domain, allowed: [...s.allowed], url, buy_text: text, total_cents: total, purchase, created: Date.now() };
+    const c: PreparedCheckout = { id: randomUUID(), sid, user_id: s.userId, domain: s.domain, allowed: [...s.allowed], url, buy_text: text, total_cents: total, purchase, created: Date.now() };
     this.prepared.set(c.id, c);
-    this.touch();
+    this.touch(s);
     await this.note(s.userId, "ready", "ok", { domain: s.domain, total_cents: total, button: text });
     return c;
   }
@@ -258,13 +291,14 @@ export class ShopBrowser {
     if (Date.now() - c.created > 6 * 3_600_000) return { ok: false, message: "Die vorbereitete Bestellung ist älter als 6 Stunden.", url: c.url };
     try {
       // Noch offene Seite weiterverwenden (Formulareingaben bleiben erhalten). Nur Bestellübersichten lassen sich neu laden.
-      const live = this.session && this.session.userId === c.user_id && this.session.domain === c.domain && this.session.page.url() === c.url;
+      const cur = this.sessions.get(c.sid);
+      const live = cur && cur.userId === c.user_id && cur.domain === c.domain && cur.page.url() === c.url;
       if (!live) {
         if (!c.purchase) return { ok: false, message: "Das ausgefüllte Formular ist nicht mehr offen (Browser zwischendurch geschlossen) – bitte den Agenten erneut beauftragen.", url: c.url };
-        if (!this.session || this.session.userId !== c.user_id || this.session.domain !== c.domain) await this.start(c.user_id, c.domain, c.allowed.filter((d) => d !== c.domain));
-        await this.goto(c.url);
+        if (!cur || cur.userId !== c.user_id || cur.domain !== c.domain) await this.start(c.sid, c.user_id, c.domain, c.allowed.filter((d) => d !== c.domain));
+        await this.goto(c.sid, c.url);
       }
-      const s = this.need();
+      const s = this.need(c.sid);
       const body = await s.page.innerText("body");
       const human = needsHuman(await s.page.content(), body);
       if (human) return { ok: false, message: `${human} auf der Bestellseite.`, url: c.url };
@@ -297,10 +331,24 @@ export class ShopBrowser {
     }
   }
 
+  /** Tab eines Agenten schließen. */
+  async closeTab(sid: string): Promise<void> {
+    const s = this.sessions.get(sid);
+    if (!s) return;
+    this.sessions.delete(sid);
+    if (s.idle) clearTimeout(s.idle);
+    await s.page.close().catch(() => undefined);
+    // Kein Tab dieser Person mehr offen → Browser ganz schließen (spart Speicher auf dem Pi)
+    if (![...this.sessions.values()].some((x) => x.userId === s.userId)) {
+      const ctx = this.contexts.get(s.userId);
+      this.contexts.delete(s.userId);
+      await ctx?.then((c) => c.close()).catch(() => undefined);
+    }
+  }
+
+  /** Alles schließen (Herunterfahren). */
   async close(): Promise<void> {
-    const s = this.session;
-    this.session = undefined;
-    if (s?.idle) clearTimeout(s.idle);
-    await s?.ctx.close().catch(() => undefined);
+    for (const sid of [...this.sessions.keys()]) await this.closeTab(sid);
+    for (const [k, c] of this.contexts) { this.contexts.delete(k); await c.then((x) => x.close()).catch(() => undefined); }
   }
 }

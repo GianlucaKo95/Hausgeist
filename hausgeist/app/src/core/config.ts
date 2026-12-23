@@ -108,7 +108,7 @@ export const Options = z.object({
   shop_browser_max_eur: z.number().min(10).max(5000).default(300),
   chat_model: z.enum(["light", "auto", "big"]).default("auto"),
   /** Tagesbudget in US-$: darüber läuft alles auf dem kleinen Modell */
-  daily_budget_usd: z.number().min(0).default(1),
+  daily_budget_usd: z.number().min(0).default(1.6),
   /** Harvey sieht nur seine Weitergabe-, Notiz- und Kalenderwerkzeuge (spart die Hälfte der Grundlast je Chat) */
   lean_master: z.boolean().default(true),
   /** Uhrzeit für das abendliche Wrap-up (was die Agenten erledigt haben) */

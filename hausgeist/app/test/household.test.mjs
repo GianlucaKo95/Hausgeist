@@ -132,3 +132,24 @@ test("Bestellfreigabe: Warenkorb-Link und Verfolgung bis zur Bestätigung", asyn
   assert.equal(r.order.status, "bestellt");
   assert.ok(r.order.return_by);
 });
+
+test("Selbsttest: zweimal kaputt → Meldung in HA, danach Entwarnung", async () => {
+  const { SelfTest } = await import("../dist/core/self-test.js");
+  const calls = [];
+  let haOk = false;
+  const ha = {
+    states: async () => { if (!haOk) throw new Error("weg"); return [{ entity_id: "x" }]; },
+    notify: async () => undefined,
+    callService: async (d, s, data) => calls.push([d, s, data.notification_id]),
+  };
+  const st = new SelfTest(mkdtempSync(join(tmpdir(), "st-")), ha, { schedulerTick: () => Date.now() });
+  await st.run();
+  assert.equal(st.results().find((r) => r.key === "ha").ok, false);
+  assert.ok(!calls.some((c) => c[2] === "hausgeist_ha"), "nach dem ersten Fehler noch keine Meldung");
+  await st.run();
+  assert.ok(calls.some((c) => c[1] === "create" && c[2] === "hausgeist_ha"), "nach dem zweiten Fehler gemeldet");
+  haOk = true;
+  await st.run();
+  assert.ok(calls.some((c) => c[1] === "dismiss" && c[2] === "hausgeist_ha"), "Entwarnung");
+  assert.equal(st.results().find((r) => r.key === "planer").ok, true);
+});

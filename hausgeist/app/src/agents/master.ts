@@ -416,6 +416,9 @@ ${SAFETY}`;
     const names = (server: string) => toolsets[server].map((t) => `mcp__${server}__${t.name}`);
 
     const { tuning } = tuningStores(this.config.dataDir ?? "/data");
+    // Modellwahl: Wer handelt (Fach-Agenten im Chat – Browser, Formulare, Finanzen, Bestellungen), bekommt das große Modell,
+    // solange das Tagesbudget reicht. Plaudern (Harvey selbst), Routinen und Hintergrundläufe bleiben auf Haiku.
+    const actBig = (opts.origin ?? "chat") === "chat" && this.config.chat_model !== "light" && await bigModelAllowed(this.config.daily_budget_usd);
     const agents: Record<string, AgentDefinition> = {};
     for (const [key, def] of Object.entries(SUBAGENTS)) {
       if (user.role === "child" && !childAllowed.has(key)) continue;
@@ -429,9 +432,8 @@ ${SAFETY}`;
           ...(LIFE_AGENTS.has(key) && toolsets.leben ? names("leben") : []),
           ...((key === "finance" || key === "document") && toolsets.mail
             ? names("mail").filter((n) => /__(list_mails|read_mail|list_folders|search_mail\w*|file_mail_attachments)$/.test(n)) : [])],
-        // Alles mit dem günstigen Modell – nur PC-Befehle (IT) mit dem großen, weil Fehler dort Schaden anrichten.
-        // Rechnungen/Dokumente liest die Eingangsverarbeitung ohnehin mit dem großen Modell aus.
-        model: def.model ?? (key === "it" ? this.config.model : this.config.light_model),
+        // IT immer groß (Fehler richten dort Schaden an); sonst groß, wenn im Chat gehandelt wird und das Budget reicht.
+        model: def.model ?? (key === "it" || actBig ? this.config.model : this.config.light_model),
         maxTurns: 25,
       };
     }
@@ -466,8 +468,9 @@ ${SAFETY}`;
     let sessionId: string | undefined;
     // Kosten: Haiku ist der Normalfall. Das große Modell nur, wenn es sich lohnt – Dokumente/Bilder im Chat,
     // IT-Fehlersuche (Benjamin) oder ausdrücklich „gründlich“ – und solange das Tagesbudget reicht.
+    // Direkt angesprochener Fach-Agent (Lead) handelt selbst → groß wie die Fach-Agenten; Harvey allein plaudert/verteilt → Haiku.
     const wantsBig = this.config.chat_model === "big"
-      || (this.config.chat_model === "auto" && (attachments.length > 0 || opts.lead === "it" || /\b(gründlich|genau durchdenken|denk (genau|gründlich)|ausführlich analysieren)\b/i.test(message)));
+      || (this.config.chat_model === "auto" && (attachments.length > 0 || Boolean(opts.lead && opts.lead !== "koordinator") || /\b(gründlich|genau durchdenken|denk (genau|gründlich)|ausführlich analysieren)\b/i.test(message)));
     const mainModel = (opts.origin ?? "chat") === "chat" && wantsBig && await bigModelAllowed(this.config.daily_budget_usd) ? this.config.model : this.config.light_model;
     const systemPrompt = await this.systemPrompt(user);
     // Schlanker Harvey: als eigener Hauptagent nur mit Weitergabe, Notizen, Selbstverwaltung und Kalender.

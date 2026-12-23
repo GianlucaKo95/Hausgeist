@@ -9,6 +9,9 @@ struct SystemStatus: Decodable {
     let budget_usd: Double
     let banks: [Bank]
     let areas: [Area]
+    struct Check: Decodable, Identifiable { var id: String { key }; let key: String; let label: String; let ok: Bool; let detail: String; let at: String; let failing_since: String? }
+    /// Selbsttest (ältere Add-on-Versionen liefern keinen)
+    var checks: [Check]? = nil
 }
 
 /// Was läuft, was hakt – ohne Screenshots hin und her.
@@ -16,6 +19,7 @@ struct SystemStatusView: View {
     @Environment(AuthService.self) private var auth
     @State private var status: SystemStatus?
     @State private var error: String?
+    @State private var testing = false
 
     var body: some View {
         List {
@@ -24,6 +28,23 @@ struct SystemStatusView: View {
                     LabeledContent("Version", value: s.version)
                     LabeledContent("Läuft seit", value: Self.relative(s.started_at))
                     LabeledContent("Modellkosten heute", value: String(format: "%.2f $ von %.2f $", s.cost_today_usd, s.budget_usd))
+                }
+                if let checks = s.checks, !checks.isEmpty {
+                    Section {
+                        ForEach(checks) { c in
+                            row(title: c.label, ok: c.ok, detail: c.ok ? c.detail : "\(c.detail) – seit \(Self.relative(c.failing_since ?? c.at))")
+                        }
+                        Button {
+                            Task { await runTest() }
+                        } label: {
+                            HStack { Text("Jetzt prüfen"); if testing { Spacer(); ProgressView() } }
+                        }
+                        .disabled(testing)
+                    } header: {
+                        Text("Selbsttest")
+                    } footer: {
+                        Text("Läuft alle 15 Minuten. Fällt etwas zweimal hintereinander aus, meldet sich der Hausgeist von selbst – bei Push-Problemen zusätzlich in Home Assistant.")
+                    }
                 }
                 if !s.banks.isEmpty {
                     Section("Bankkonten") {
@@ -53,6 +74,15 @@ struct SystemStatusView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .refreshable { await load() }
+    }
+
+    private func runTest() async {
+        testing = true
+        defer { testing = false }
+        struct R: Decodable { let checks: [SystemStatus.Check] }
+        if let r: R = try? await APIClient(auth: auth).request("api/admin/status/selftest", method: "POST") {
+            status?.checks = r.checks
+        }
     }
 
     private func row(title: String, ok: Bool, detail: String) -> some View {

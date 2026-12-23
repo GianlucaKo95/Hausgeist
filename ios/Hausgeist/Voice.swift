@@ -102,8 +102,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         }
         try? session.setActive(true)
         let u = AVSpeechUtterance(string: Self.plain(text))
-        u.voice = AVSpeechSynthesisVoice(language: "de-DE")
-        u.rate = AVSpeechUtteranceDefaultSpeechRate
+        // Dieselbe (beste installierte) Stimme wie im Sprachmodus
+        u.voice = VoicePrefs.voice
+        u.rate = VoicePrefs.rate
         onFinish = then
         synth.speak(u)
     }

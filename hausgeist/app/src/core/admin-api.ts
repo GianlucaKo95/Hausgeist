@@ -42,6 +42,7 @@ export interface AdminDeps {
   pc: WindowsPc;
   bring: BringClient;
   banking?: BankSync;
+  selfTest?: import("./self-test.js").SelfTest;
   calendar?: CalendarHub;
   json: Json;
   readBody: ReadBody;
@@ -683,7 +684,13 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
         version: process.env.HAUSGEIST_VERSION ?? "dev", started_at: new Date(startedAt).toISOString(),
         cost_today_usd: Number((await spentToday().catch(() => 0)).toFixed(3)), budget_usd: d.config.daily_budget_usd,
         banks, areas,
+        checks: d.selfTest?.results() ?? [],
       });
+      return true;
+    }
+    if (route === "status/selftest" && method === "POST") {
+      requireAdult(user);
+      json(res, 200, { checks: d.selfTest ? await d.selfTest.run() : [] });
       return true;
     }
     if (route === "bank/overview" && method === "GET") {

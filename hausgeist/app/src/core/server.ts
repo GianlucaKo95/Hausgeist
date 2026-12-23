@@ -122,7 +122,7 @@ async function userFromSupabaseToken(token: string): Promise<AppUser | null> {
  * - App: Authorization: Bearer <Supabase-Access-Token>
  * - Ingress: Home Assistant setzt X-Remote-User-Id.
  */
-export function startServer(config: Config, master: MasterAgent, finance: FinanceAgent, actions: ActionService, ha: HomeAssistant, settings: SettingsStore, fints: FinTSProvider, it: { fritz: FritzBox; pc: WindowsPc; positions: Positions; bring: BringClient; tv: TvHub; calendar?: CalendarHub; proactive?: ProactiveHub; banking?: BankSync; vault?: import("./shop-vault.js").ShopVault }): void {
+export function startServer(config: Config, master: MasterAgent, finance: FinanceAgent, actions: ActionService, ha: HomeAssistant, settings: SettingsStore, fints: FinTSProvider, it: { fritz: FritzBox; pc: WindowsPc; positions: Positions; bring: BringClient; tv: TvHub; calendar?: CalendarHub; proactive?: ProactiveHub; banking?: BankSync; vault?: import("./shop-vault.js").ShopVault; selfTest?: import("./self-test.js").SelfTest }): void {
   const proactiveHub = it.proactive;
   const resolveUser = async (req: IncomingMessage): Promise<AppUser | null> => {
     const auth = req.headers.authorization ?? "";
@@ -607,7 +607,7 @@ export function startServer(config: Config, master: MasterAgent, finance: Financ
         return json(res, 404, { error: "Unbekannt" });
       }
 
-      if (await handleAdmin(req, res, path, user, { config, settings, ha, fints, fritz: it.fritz, pc: it.pc, bring: it.bring, banking: it.banking, calendar: it.calendar, json, readBody: (r) => readBody(r) })) return;
+      if (await handleAdmin(req, res, path, user, { config, settings, ha, fints, fritz: it.fritz, pc: it.pc, bring: it.bring, banking: it.banking, calendar: it.calendar, selfTest: it.selfTest, json, readBody: (r) => readBody(r) })) return;
 
       json(res, 404, { error: "Nicht gefunden" });
     } catch (e) {
