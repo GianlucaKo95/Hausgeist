@@ -48,16 +48,47 @@ export class MailWorker {
     void this.drain();
   }
 
+  /** Mails, die wegen eines vorübergehenden Problems (KI-Guthaben, Überlastung, Netz) liegen geblieben sind */
+  private readonly retry = new Map<IncomingMail, { tries: number; first: number }>();
+  private retryTimer?: NodeJS.Timeout;
+
   private async drain(): Promise<void> {
     if (this.running) return;
     this.running = true;
     try {
       while (this.queue.length) {
         const m = this.queue.shift()!;
-        try { await this.process(m); } catch (e) { log.warn(`${m.mailbox}: „${m.subject}“ nicht verarbeitet: ${e instanceof Error ? e.message : e}`); }
+        try {
+          await this.process(m);
+          this.retry.delete(m);
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          log.warn(`${m.mailbox}: „${m.subject}“ nicht verarbeitet: ${msg}`);
+          // Vorübergehend → alle 15 Min. nochmal (bis 3 Tage), statt die Mail zu verlieren
+          if (/credit balance|overloaded|rate.?limit|\b(429|5\d\d)\b|ECONN|ETIMEDOUT|socket|timeout|fetch failed/i.test(msg)) {
+            const r = this.retry.get(m) ?? { tries: 0, first: Date.now() };
+            r.tries++;
+            if (Date.now() - r.first < 3 * 86_400_000) this.retry.set(m, r); else this.retry.delete(m);
+          } else this.retry.delete(m);
+        }
       }
-    } finally { this.running = false; }
+    } finally {
+      this.running = false;
+      this.scheduleRetry();
+    }
   }
+
+  private scheduleRetry() {
+    if (this.retryTimer || !this.retry.size) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      for (const m of this.retry.keys()) if (!this.queue.includes(m)) this.queue.push(m);
+      void this.drain();
+    }, 15 * 60_000);
+  }
+
+  /** Für den Selbsttest: wie viele Mails warten auf einen neuen Versuch */
+  pending(): number { return this.retry.size; }
 
   /** Für wen ist das Postfach? Besitzer, sonst die Admins. */
   private async recipients(mailbox: string): Promise<AppUser[]> {

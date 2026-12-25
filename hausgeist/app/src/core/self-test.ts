@@ -85,6 +85,14 @@ export class SelfTest {
           if (stale.length) throw new Error(`${stale.map((a) => a.label).join(", ")}: seit über 36 Std. kein Abruf`);
           return `${accs.length} Konten aktuell`;
         }],
+        ["ki", "KI-Zugang (Anthropic)", async () => {
+          // Kostenlos: in den Fehlern der letzten 30 Min. nach Guthaben-/Schlüsselproblemen suchen (kein eigener API-Aufruf)
+          const since = Date.now() - 30 * 60_000;
+          const errs = [...activity.values()].flatMap((a) => a.errors.filter((e) => e.at > since).map((e) => e.msg));
+          if (errs.some((m) => /credit balance is too low/i.test(m))) throw new Error("Guthaben aufgebraucht – in der Anthropic Console unter Billing aufladen. Liegengebliebene Mails werden danach automatisch nachgeholt.");
+          if (errs.some((m) => /invalid x-api-key|authentication_error/i.test(m))) throw new Error("API-Schlüssel ungültig – in den Add-on-Optionen prüfen.");
+          return "ok";
+        }],
         ["speicher", "Speicherplatz", async () => {
           const st = statfsSync("/data");
           const freeMb = Math.round((st.bavail * st.bsize) / 1_048_576);
@@ -108,7 +116,8 @@ export class SelfTest {
         this.state.results[key] = { key, label, ok, detail: detail.slice(0, 200), at: now, failing_since: failingSince };
         if (!ok) log.warn(`${label}: ${detail}`);
         // Zweimal hintereinander kaputt → melden (je Prüfung höchstens alle 12 Std.)
-        if (!ok && prev && !prev.ok && Date.now() - (this.state.alerted[key] ?? 0) > 12 * 3_600_000) {
+        // KI-Guthaben sofort melden (sonst bleibt alles liegen), alles andere erst beim zweiten Fehlschlag
+        if (!ok && (key === "ki" || (prev && !prev.ok)) && Date.now() - (this.state.alerted[key] ?? 0) > 12 * 3_600_000) {
           this.state.alerted[key] = Date.now();
           await this.alert(admins.map((a) => a.notify_service ?? ""), key, `${label}: ${detail}`);
         }
