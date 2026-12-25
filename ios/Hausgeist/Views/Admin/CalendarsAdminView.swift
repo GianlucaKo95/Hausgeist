@@ -40,12 +40,19 @@ struct CalendarsAdminView: View {
             if !calendars.isEmpty {
                 Section {
                     ForEach($calendars, id: \.name) { $cal in
-                        OwnerPicker(title: cal.name, owner: $cal.owner, people: people)
+                        VStack(alignment: .leading, spacing: 4) {
+                            OwnerPicker(title: cal.name, owner: $cal.owner, people: people)
+                                .disabled(cal.ignored == true)
+                                .opacity(cal.ignored == true ? 0.5 : 1)
+                            Toggle("Beachten", isOn: Binding(get: { cal.ignored != true }, set: { cal.ignored = !$0 }))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 } header: {
                     Text("Wem gehört welcher Kalender?")
                 } footer: {
-                    Text("In eigene und gemeinsame Kalender trägt der Hausgeist direkt ein, in Kalender anderer nur nach Freigabe.")
+                    Text("In eigene und gemeinsame Kalender trägt der Hausgeist direkt ein, in Kalender anderer nur nach Freigabe. Kalender mit „Beachten“ aus ignoriert der Hausgeist ganz: keine Termine, Hinweise oder Losfahr-Erinnerungen daraus. Danach „Sichern“ tippen.")
                 }
             }
 

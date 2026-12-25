@@ -153,7 +153,7 @@ const SettingsBody = z.object({
   }).optional(),
   icloud_user: z.string().optional(),
   icloud_app_password: z.string().optional(),
-  calendars: z.array(z.object({ name: z.string().min(1), owner: z.string().min(1) })).optional(),
+  calendars: z.array(z.object({ name: z.string().min(1), owner: z.string().min(1), ignored: z.boolean().default(false) })).optional(),
   calendar_feeds: z.array(z.object({ name: z.string().min(1), url: z.string().regex(/^(https?|webcal):\/\//, "Link muss mit https:// oder webcal:// beginnen"), owner: z.string().default("shared") })).optional(),
   ha_calendars: z.array(z.object({ name: z.string().min(1), entity_id: z.string().regex(/^calendar\.[a-z0-9_]+$/), owner: z.string().default("shared") })).optional(),
   ha_entities: z.array(z.string().min(1)).optional(),
@@ -518,11 +518,23 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
           const visible = d.calendar
             ? (await d.calendar.apple.calendars(user.id)).filter((c) => c.private_to === user.id).map((c) => c.name.slice(pre.length))
             : all;
-          calendars = all.filter((n) => visible.includes(n));
-          shared = all.filter((n) => !visible.includes(n));
+          const ign = mine.ignored ?? [];
+          calendars = all.filter((n) => visible.includes(n) || ign.includes(n));
+          shared = all.filter((n) => !visible.includes(n) && !ign.includes(n));
         } catch { /* Anzeige ohne Liste */ }
       }
-      json(res, 200, { user: mine?.user ?? "", password_set: Boolean(mine?.app_password), prefix: mine ? `${mine.name}: ` : null, calendars, shared });
+      json(res, 200, { user: mine?.user ?? "", password_set: Boolean(mine?.app_password), prefix: mine ? `${mine.name}: ` : null, calendars, shared, ignored: mine?.ignored ?? [] });
+      return true;
+    }
+    // Eigene iCloud-Kalender, die der Hausgeist nicht beachten soll
+    if (route === "me/icloud/ignored" && method === "PUT") {
+      requireAdult(user);
+      const body = z.object({ ignored: z.array(z.string().max(120)).max(50) }).parse(await d.readBody(req));
+      const mine = config.icloud_personal.find((p) => p.user_id === user.id);
+      if (!mine) throw new HttpError(404, "Kein eigener iCloud-Zugang hinterlegt");
+      await d.settings.update({ icloud_personal: [...config.icloud_personal.filter((p) => p.user_id !== user.id), { ...mine, ignored: body.ignored }] });
+      d.calendar?.apple.reset();
+      json(res, 200, { ok: true });
       return true;
     }
     if (route === "me/icloud" && method === "PUT") {
@@ -538,7 +550,7 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
         throw new HttpError(400, `Anmeldung bei iCloud fehlgeschlagen: ${e instanceof Error ? e.message : e}. Ein app-spezifisches Passwort von account.apple.com verwenden.`);
       }
       const me = (await listUsers()).find((u) => u.id === user.id);
-      const entry = { user_id: user.id, name: (me?.name ?? user.name).slice(0, 40), user: body.user.trim(), app_password };
+      const entry = { user_id: user.id, name: (me?.name ?? user.name).slice(0, 40), user: body.user.trim(), app_password, ignored: prev?.ignored ?? [] };
       await d.settings.update({ icloud_personal: [...config.icloud_personal.filter((p) => p.user_id !== user.id), entry] });
       await audit({ agent: "admin", action: "icloud_personal", level: 1, result: "gespeichert", user_id: user.id });
       json(res, 200, { ok: true, prefix: `${entry.name}: `, calendars });

@@ -16,7 +16,8 @@ const Mailbox = z.object({
   watch_folders: z.array(z.string()).optional(),
 });
 
-const Calendar = z.object({ name: z.string(), owner: z.string() });
+/** ignored: Kalender wird vom Hausgeist nicht beachtet (keine Termine, Hinweise, Losfahr-Erinnerungen). */
+const Calendar = z.object({ name: z.string(), owner: z.string(), ignored: z.boolean().default(false) });
 const CalendarFeed = z.object({ name: z.string(), url: z.string(), owner: z.string().default("shared") });
 /** Von sich aus melden: Mitdenk-Runden, kombinierte Hinweise, Nachhaken – mit Tagesbudget und Nachtruhe. */
 export const Autopilot = z.object({
@@ -32,7 +33,7 @@ export const Proactive = z.object({
     // alter Standard mit drei Runden → zwei (Kosten, 08.12.2026)
     .transform((t) => (t.join(",") === "11:30,16:30,19:15" ? ["11:30", "18:00"] : t)),
 });
-const PersonalIcloud = z.object({ user_id: z.string().uuid(), name: z.string().min(1).max(40), user: z.string(), app_password: z.string() });
+const PersonalIcloud = z.object({ user_id: z.string().uuid(), name: z.string().min(1).max(40), user: z.string(), app_password: z.string(), ignored: z.array(z.string()).default([]) });
 const HaCalendar = z.object({ name: z.string(), entity_id: z.string().regex(/^calendar\.[a-z0-9_]+$/), owner: z.string().default("shared") });
 
 /** Schlüssel eines Bankzugangs: „blz_12345678“ (neu) oder die alten festen Namen. */

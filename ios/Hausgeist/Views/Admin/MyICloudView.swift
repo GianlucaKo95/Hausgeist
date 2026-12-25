@@ -9,6 +9,7 @@ struct MyICloudView: View {
     @State private var prefix: String?
     @State private var calendars: [String] = []
     @State private var shared: [String] = []
+    @State private var ignored: Set<String> = []
     @State private var loading = true
     @State private var busy = false
     @State private var error: String?
@@ -42,12 +43,18 @@ struct MyICloudView: View {
             if !calendars.isEmpty {
                 Section {
                     ForEach(calendars, id: \.self) { name in
-                        Label(name, systemImage: "calendar")
+                        Toggle(isOn: Binding(get: { !ignored.contains(name) }, set: { on in
+                            if on { ignored.remove(name) } else { ignored.insert(name) }
+                            Task { await saveIgnored() }
+                        })) {
+                            Label(name, systemImage: ignored.contains(name) ? "calendar.badge.minus" : "calendar")
+                                .foregroundStyle(ignored.contains(name) ? .secondary : .primary)
+                        }
                     }
                 } header: {
                     Text("Deine Kalender")
                 } footer: {
-                    Text("Nur du siehst diese Termine – auch im Chat, im Morgen-Briefing und bei „Jetzt losfahren“. Beim Hausgeist heißen sie „\(prefix ?? "Name: ")…“.")
+                    Text("Nur du siehst diese Termine – auch im Chat, im Morgen-Briefing und bei „Jetzt losfahren“. Beim Hausgeist heißen sie „\(prefix ?? "Name: ")…“. Ausgeschaltete Kalender beachtet der Hausgeist gar nicht: keine Termine, Hinweise oder Erinnerungen daraus.")
                 }
             }
 
@@ -90,6 +97,7 @@ struct MyICloudView: View {
             prefix = r.prefix
             calendars = r.calendars
             shared = r.shared ?? []
+            ignored = Set(r.ignored ?? [])
             error = nil
         } catch { self.error = error.localizedDescription }
     }
@@ -103,6 +111,11 @@ struct MyICloudView: View {
             error = nil
             await load()
         } catch { self.error = error.localizedDescription }
+    }
+
+    private func saveIgnored() async {
+        do { try await APIClient(auth: auth).setMyICloudIgnored(Array(ignored).sorted()); error = nil }
+        catch { self.error = error.localizedDescription }
     }
 
     private func remove() async {

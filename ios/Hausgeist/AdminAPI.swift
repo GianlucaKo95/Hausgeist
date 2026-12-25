@@ -5,6 +5,8 @@ import Foundation
 struct CalendarOwner: Codable, Hashable {
     var name: String
     var owner: String
+    /// Vom Hausgeist nicht beachten (keine Termine, Hinweise, Losfahr-Erinnerungen)
+    var ignored: Bool? = nil
 }
 
 struct CalendarFeed: Codable, Hashable, Identifiable {
@@ -176,6 +178,8 @@ struct MyICloud: Decodable {
     let calendars: [String]
     /// Geteilte Kalender, die schon über den Haushalts-Zugang kommen (ausgeblendet)
     var shared: [String]? = nil
+    /// Eigene Kalender, die der Hausgeist nicht beachtet
+    var ignored: [String]? = nil
 }
 
 /// Eintrag aus dem Institutsverzeichnis (jede deutsche Bank mit FinTS).
@@ -424,6 +428,12 @@ extension APIClient {
         struct R: Decodable { let calendars: [String] }
         let r: R = try await request("api/admin/me/icloud", method: "PUT", body: Body(user: user, app_password: password.isEmpty ? nil : password))
         return r.calendars
+    }
+
+    func setMyICloudIgnored(_ names: [String]) async throws {
+        if AppConfig.isDemo { return }
+        struct Body: Encodable { let ignored: [String] }
+        let _: OK = try await request("api/admin/me/icloud/ignored", method: "PUT", body: Body(ignored: names))
     }
 
     func deleteMyICloud() async throws {

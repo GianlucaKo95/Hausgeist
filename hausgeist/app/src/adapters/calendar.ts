@@ -322,7 +322,7 @@ export function inRange(ev: CalendarEvent, fromIso: string, toIso: string): bool
  * Assistant (z. B. Waste Collection Schedule). Schreiben nur in Apple-Kalender.
  */
 /** Eigener iCloud-Zugang einer Person (nur für sie sichtbar). */
-export interface PersonalIcloud { user_id: string; name: string; user: string; app_password: string }
+export interface PersonalIcloud { user_id: string; name: string; user: string; app_password: string; ignored?: string[] }
 
 /** Darf diese Person den Termin sehen? (persönliche iCloud-Termine nur ihr Inhaber) */
 export const visibleTo = (userId: string | null | undefined) => (e: CalendarEvent) => !e.private_to || e.private_to === userId;
@@ -412,18 +412,25 @@ export class AppleAccounts {
   /** Kalender mit Besitzer-ID (null = Haushalt). viewer: nur Haushalt + eigene. */
   async calendars(viewer?: string | null): Promise<{ name: string; private_to: string | null }[]> {
     const out: { name: string; private_to: string | null }[] = [];
-    if (this.main.enabled) for (const n of await this.main.listCalendars()) out.push({ name: n, private_to: null });
+    if (this.main.enabled) for (const n of await this.mainCalendars()) out.push({ name: n, private_to: null });
     for (const x of this.list()) {
       if (viewer !== undefined && viewer !== x.p.user_id) continue;
       try {
         const skip = await this.hiddenFor(x);
-        for (const n of await x.cal.listCalendars()) if (!skip.has(n)) out.push({ name: AppleAccounts.prefix(x.p) + n, private_to: x.p.user_id });
+        const ignored = new Set((x.p.ignored ?? []).map((n: string) => n.toLowerCase()));
+        for (const n of await x.cal.listCalendars()) if (!skip.has(n) && !ignored.has(n.toLowerCase())) out.push({ name: AppleAccounts.prefix(x.p) + n, private_to: x.p.user_id });
       } catch { /* einzelner Zugang gestört – die anderen weiter anzeigen */ }
     }
     return out;
   }
 
   async listCalendars(): Promise<string[]> { return (await this.calendars()).map((c) => c.name); }
+
+  /** Haushalts-Kalender ohne die, die in den Einstellungen auf „nicht beachten“ stehen. */
+  private async mainCalendars(): Promise<string[]> {
+    const ignored = new Set(this.config.calendars.filter((c) => c.ignored).map((c) => c.name.toLowerCase()));
+    return (await this.main.listCalendars()).filter((n) => !ignored.has(n.toLowerCase()));
+  }
 
   /** Inhaber eines Kalendernamens (persönlich) oder null. */
   privateOwner(name: string): string | null { return this.byName(name)?.p.user_id ?? null; }
@@ -433,7 +440,12 @@ export class AppleAccounts {
     const errors: string[] = [];
     const mainNames = names?.filter((n) => !this.byName(n));
     if (this.main.enabled && (!names?.length || mainNames?.length)) {
-      try { all.push(...(await this.main.events(fromIso, toIso, names?.length ? mainNames : undefined))); }
+      try {
+        // Nicht beachtete Kalender gar nicht erst abfragen
+        const allowed = await this.mainCalendars();
+        const sel = (names?.length ? mainNames! : allowed).filter((n) => allowed.some((a) => a.toLowerCase() === n.toLowerCase()));
+        if (sel.length) all.push(...(await this.main.events(fromIso, toIso, sel)));
+      }
       catch (e) { errors.push(e instanceof Error ? e.message : String(e)); }
     }
     for (const x of this.list()) {
@@ -443,7 +455,8 @@ export class AppleAccounts {
       try {
         // Geteilte Kalender, die schon über den Haushalts-Zugang kommen, nicht doppelt
         const skip = await this.hiddenFor(x);
-        const wanted = (mine?.length ? mine : await x.cal.listCalendars()).filter((n) => !skip.has(n));
+        const ignored = new Set((x.p.ignored ?? []).map((n: string) => n.toLowerCase()));
+        const wanted = (mine?.length ? mine : await x.cal.listCalendars()).filter((n) => !skip.has(n) && !ignored.has(n.toLowerCase()));
         if (!wanted.length) continue;
         const evs = await x.cal.events(fromIso, toIso, wanted);
         all.push(...evs.map((e) => ({ ...e, calendar: pre + e.calendar, private_to: x.p.user_id, ref: e.ref ? `p:${x.p.user_id}|${e.ref}` : undefined })));
