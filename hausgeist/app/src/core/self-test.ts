@@ -10,6 +10,13 @@ import { autoSyncEnabled } from "./hidden-accounts.js";
 
 const log = logger("selbsttest");
 
+/** Lesbare Namen der Bereiche (wie im Systemstatus) */
+const AREA_NAMES: Record<string, string> = {
+  communication: "Mail-Postfächer", "mail-sofort": "Mail-Bearbeitung", intake: "Belege und Rechnungen", finance: "Rechnungen",
+  push: "Mitteilungen", routinen: "Routinen", "topic-router": "Chat-Themen", ha: "Home Assistant", "db-wache": "Datenbank",
+  banking: "Banken", fints: "Banken", master: "Chat", "shop-browser": "Browser",
+};
+
 export interface CheckResult { key: string; label: string; ok: boolean; detail: string; at: string; failing_since?: string }
 
 interface State { results: Record<string, CheckResult>; alerted: Record<string, number>; push_probe_at?: number }
@@ -101,8 +108,8 @@ export class SelfTest {
         }],
         ["fehler", "Fehlerhäufung", async () => {
           const hour = Date.now() - 3_600_000;
-          const hot = [...activity.entries()].map(([k, a]) => [k, a.errors.filter((e) => e.at > hour).length] as const).filter(([, n]) => n >= 5);
-          if (hot.length) throw new Error(hot.map(([k, n]) => `${k}: ${n} Fehler in 1 Std.`).join(", "));
+          const hot = [...activity.entries()].map(([k, a]) => { const e = a.errors.filter((x) => x.at > hour); return [k, e.length, e.at(-1)?.msg ?? ""] as const; }).filter(([, n]) => n >= 5);
+          if (hot.length) throw new Error(hot.map(([k, n, last]) => `${AREA_NAMES[k] ?? k}: ${n} Fehler in 1 Std., zuletzt „${last.slice(0, 90)}“`).join("; "));
           return "unauffällig";
         }],
       ];

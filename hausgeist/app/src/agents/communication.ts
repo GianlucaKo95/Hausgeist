@@ -106,19 +106,29 @@ export class CommunicationAgent {
     };
 
     this.clients.add(client);
+    let connectedAt = 0;
     client.on("exists", () => void poll());
     client.on("close", () => {
       this.clients.delete(client);
       if (gen !== this.generation) return; // bewusst beendet (Neuladen)
-      const next = Math.min(retryMs * 2, 300_000);
-      log.warn(`${mb.name}: Verbindung beendet, neuer Versuch in ${next / 1000}s`);
+      // Mailserver beenden IDLE-Verbindungen regelmäßig (z. B. alle 30 Min.) – das ist normal und kein Fehler.
+      // Nur wenn die Verbindung gar nicht erst stand oder sofort wieder abbricht, wird es eine Warnung.
+      const healthy = connectedAt > 0 && Date.now() - connectedAt > 60_000;
+      const next = healthy ? 2000 : Math.min(retryMs * 2, 300_000);
+      if (healthy) log.info(`${mb.name}: Verbindung vom Server beendet, verbinde neu`);
+      else log.warn(`${mb.name}: Verbindung beendet, neuer Versuch in ${next / 1000}s`);
       setTimeout(() => void this.watch(mb, folder, next, gen), next);
     });
-    client.on("error", (e: Error) => log.warn(`${mb.name}: IMAP-Fehler`, e));
+    client.on("error", (e: Error) => {
+      // Abbrüche einer stehenden Verbindung (ECONNRESET, Timeout) meldet „close“ – hier nur echte Fehler warnen
+      if (connectedAt > 0 && /ECONNRESET|ETIMEDOUT|EPIPE|socket|timeout|closed/i.test(e.message)) log.info(`${mb.name}: Verbindung unterbrochen (${e.message})`);
+      else log.warn(`${mb.name}: IMAP-Fehler`, e);
+    });
 
     try {
       await client.connect();
       await client.mailboxOpen(folder);
+      connectedAt = Date.now();
       log.info(`${mb.name}: überwache ${folder}`);
       await poll();
     } catch (e) {
