@@ -22,7 +22,7 @@ struct ApprovalsView: View {
                         if list.payments.isEmpty && list.actions.isEmpty {
                             VStack(spacing: HG.s12) {
                                 Image(systemName: "checkmark.seal.fill").font(.system(size: 44)).foregroundStyle(HG.positive)
-                                Text("Alles erledigt").font(.system(size: 22, weight: .bold))
+                                Text("Alles erledigt").font(.system(size: 22, weight: .semibold))
                                 Text("Nichts wartet auf dich. Harvey meldet sich, sobald etwas deine Freigabe braucht.")
                                     .font(HG.body).foregroundStyle(.secondary).multilineTextAlignment(.center)
                             }
@@ -79,7 +79,7 @@ struct ApprovalsView: View {
                     }
                     Spacer(minLength: HG.s8)
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text(euro(p.amount_cents)).font(.system(size: 22, weight: .bold).monospacedDigit())
+                        Text(euro(p.amount_cents)).font(.system(size: 22, weight: .semibold).monospacedDigit())
                         if let due = p.due_date { Text("fällig \(germanDate(due))").font(HG.caption).foregroundStyle(.secondary) }
                     }
                 }
@@ -140,7 +140,7 @@ struct ApprovalsView: View {
                         Text("von \(actionPersona(a.kind).name)").font(HG.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if let c = a.amount_cents { Text(euro(c)).font(.system(size: 22, weight: .bold).monospacedDigit()) }
+                    if let c = a.amount_cents { Text(euro(c)).font(.system(size: 22, weight: .semibold).monospacedDigit()) }
                 }
                 Text(a.summary)
                     .font(a.kind == "pc_command" ? .system(size: 13).monospaced() : .system(size: 15))

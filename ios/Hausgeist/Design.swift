@@ -17,6 +17,7 @@ enum HG {
         ? UIColor(red: 0.133, green: 0.149, blue: 0.192, alpha: 1)
         : UIColor(red: 0.980, green: 0.976, blue: 0.965, alpha: 1) })
     static let hairline = Color.primary.opacity(0.07)
+    static let cardShadow = Color(UIColor { $0.userInterfaceStyle == .dark ? .clear : UIColor.black.withAlphaComponent(0.05) })
     static let accent = Color.accentColor
     static let positive = Color(red: 0.18, green: 0.55, blue: 0.36)
     static let warning = Color(red: 0.80, green: 0.47, blue: 0.10)
@@ -27,11 +28,11 @@ enum HG {
     static let radius: CGFloat = 20
 
     // Schrift: vier Größen, zwei Gewichte
-    static let display = Font.system(size: 28, weight: .bold)
+    static let display = Font.system(size: 28, weight: .semibold)
     static let title = Font.system(size: 17, weight: .semibold)
     static let body = Font.system(size: 17)
     static let caption = Font.system(size: 13, weight: .medium)
-    static let number = Font.system(size: 28, weight: .bold).monospacedDigit()
+    static let number = Font.system(size: 28, weight: .semibold).monospacedDigit()
 }
 
 // MARK: - Karten
@@ -47,7 +48,8 @@ struct HGCard<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(HG.surface, in: RoundedRectangle(cornerRadius: HG.radius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: HG.radius, style: .continuous).stroke(HG.hairline, lineWidth: 0.5))
-            .shadow(color: Color(red: 0.12, green: 0.14, blue: 0.22).opacity(0.06), radius: 16, x: 0, y: 6)
+            // Hell: kleiner neutraler Schatten. Dunkel: Tiefe nur über Fläche und Haarlinie.
+            .shadow(color: HG.cardShadow, radius: 12, x: 0, y: 4)
     }
 }
 
@@ -68,21 +70,22 @@ struct HGSectionTitle: View {
     }
 }
 
-/// Kleines farbiges Etikett („Neuer Empfänger“, „Bekannte IBAN“ …).
+/// Ruhiges Etikett („Neuer Empfänger“, „Bekannte IBAN“ …): farbiger Punkt trägt die Bedeutung, der Text bleibt neutral.
 struct HGChip: View {
     let text: String
     var color: Color = .secondary
     var icon: String? = nil
 
     var body: some View {
-        HStack(spacing: 4) {
-            if let icon { Image(systemName: icon).imageScale(.small) }
-            Text(text)
+        HStack(spacing: 6) {
+            if let icon {
+                Image(systemName: icon).font(.system(size: 11, weight: .medium)).foregroundStyle(color)
+            } else {
+                Circle().fill(color).frame(width: 6, height: 6)
+            }
+            Text(text).foregroundStyle(.secondary)
         }
         .font(HG.caption)
-        .foregroundStyle(color)
-        .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(color.opacity(0.12), in: Capsule())
     }
 }
 
@@ -95,7 +98,6 @@ struct HGPrimaryButtonStyle: ButtonStyle {
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, minHeight: 48)
             .background(tint, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(.white.opacity(0.18), lineWidth: 1).blendMode(.overlay))
             .opacity(configuration.isPressed ? 0.85 : 1)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.snappy(duration: 0.15), value: configuration.isPressed)
@@ -235,12 +237,12 @@ struct HGIconLabel: View {
     var color: Color = HG.accent
 
     var body: some View {
+        // Linien-Symbol in Textfarbe, feste Spalte – die Farbe bleibt den Inhalten vorbehalten
         HStack(spacing: HG.s12) {
             Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
+                .font(.system(size: 17, weight: .regular))
+                .foregroundStyle(.secondary)
                 .frame(width: 28, height: 28)
-                .background(color.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             Text(title)
         }
     }

@@ -53,7 +53,7 @@ export class TopicRouter {
   /** Gespräch für eine Nachricht des Hausgeists finden oder anlegen. */
   async route(userId: string, agentKey: string, topic: string, text: string): Promise<Conversation> {
     // Gleicher konkreter Anlass vom selben Agenten → kurz merken (allgemeine Titel nicht)
-    const generic = !topic || /für dich zu tun|wichtige mail|antwort|wrap-up|hinweis|mitteilung/i.test(topic);
+    const generic = !topic || /für dich zu tun|wichtige mail|antwort|wrap-up|tagesrückblick|hinweis|mitteilung/i.test(topic);
     const key = generic ? "" : `${userId}|${agentKey}|${topic.toLowerCase()}`;
     const c = key ? this.cache.get(key) : undefined;
     if (c && Date.now() - c.at < 6 * 3_600_000) {

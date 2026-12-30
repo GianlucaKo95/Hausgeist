@@ -266,7 +266,7 @@ struct ChatView: View {
             HStack(spacing: HG.s12) {
                 AgentAvatar(persona: .harvey, size: 44)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Was soll ich erledigen?").font(.system(size: 22, weight: .bold))
+                    Text("Was soll ich erledigen?").font(.system(size: 22, weight: .semibold))
                     Text("Ich verteile es an das richtige Teammitglied.").font(HG.caption).foregroundStyle(.secondary)
                 }
             }

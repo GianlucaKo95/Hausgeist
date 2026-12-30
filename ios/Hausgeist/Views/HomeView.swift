@@ -140,11 +140,16 @@ struct HomeView: View {
         }
     }
 
-    private var greeting: String {
-        let h = Calendar.current.component(.hour, from: .now)
-        let part = h < 11 ? "Guten Morgen" : h < 18 ? "Hallo" : "Guten Abend"
-        if let name = me?.name.split(separator: " ").first { return "\(part), \(name)" }
-        return part
+    /// Eine echte Zeile statt Gruß: was offen ist und was als Nächstes kommt.
+    private var summary: String {
+        var parts: [String] = []
+        if let n = data?.approvals, n > 0 { parts.append(n == 1 ? "1 Freigabe" : "\(n) Freigaben") }
+        if let next = data?.events?.first(where: { !$0.all_day && (parse($0.start) ?? .distantPast) > .now }), let d = parse(next.start) {
+            let cal = Calendar.current
+            let day = cal.isDateInToday(d) ? "" : cal.isDateInTomorrow(d) ? "morgen " : "\(d.formatted(.dateTime.weekday(.abbreviated))) "
+            parts.append("nächster Termin \(day)\(d.formatted(date: .omitted, time: .shortened))")
+        }
+        return parts.isEmpty ? "Nichts offen" : parts.joined(separator: " · ")
     }
 
     // Der eine farbige Moment: Harvey im Nachtblau, zwei Wege zum Auftrag
@@ -154,14 +159,12 @@ struct HomeView: View {
                 Ghost(width: 36)
                 VStack(alignment: .leading, spacing: HG.s4) {
                     Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)))
-                        .font(HG.caption)
-                        .foregroundStyle(.white.opacity(0.65))
-                    Text(greeting)
-                        .font(.system(size: 22, weight: .bold))
+                        .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(.white)
-                    Text("Harvey und das Team sind bereit.")
+                    Text(summary)
                         .font(HG.caption)
-                        .foregroundStyle(.white.opacity(0.65))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.7))
                 }
             }
             HStack(spacing: HG.s12) {
@@ -183,14 +186,8 @@ struct HomeView: View {
             .buttonStyle(.plain)
         }
         .padding(HG.s24)
-        .background(
-            ZStack(alignment: .topTrailing) {
-                HGColor.night
-                Circle().fill(HGColor.house.opacity(0.35)).frame(width: 220).blur(radius: 60).offset(x: 80, y: -90)
-            }
-        )
+        .background(HGColor.night)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .shadow(color: HGColor.night.opacity(0.25), radius: 20, x: 0, y: 10)
     }
 
     /// Was auf eine Entscheidung wartet – groß, gleich nach dem Gruß.
@@ -227,7 +224,7 @@ struct HomeView: View {
                                 NotificationCenter.default.post(name: .hgPrefillChat, object: p.key == "koordinator" ? "" : "\(p.name), ")
                             }
                         } label: {
-                            VStack(spacing: 6) {
+                            VStack(spacing: HG.s8) {
                                 AgentAvatar(persona: p, size: 52)
                                 Text(p.name).font(HG.caption).foregroundStyle(.primary)
                                 Text(p.role).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
@@ -262,33 +259,41 @@ struct HomeView: View {
         }
     }
 
+    /// Energie: eine führende Zahl (Solar, solange die Sonne liefert, sonst der Hausverbrauch), die anderen klein darunter.
     private func energyGrid(_ energy: [String: Overview.Figure]) -> some View {
-        let order: [(String, String)] = [("pv_power", "Solar"), ("battery_soc", "Speicher"), ("house_power", "Haus"), ("grid_power", "Netz")]
-        let items = order.compactMap { key, label in energy[key].map { (label, $0) } }
-        return LazyVGrid(columns: [GridItem(.flexible(), spacing: HG.s12), GridItem(.flexible(), spacing: HG.s12)], spacing: HG.s12) {
-            ForEach(items.indices, id: \.self) { i in figure(items[i]) }
-        }
-    }
-
-    private func figure(_ item: (String, Overview.Figure)) -> some View {
-        let icon: String = switch item.0 {
-        case "Solar": "sun.max.fill"
-        case "Speicher": "battery.75percent"
-        case "Haus": "house.fill"
-        default: "bolt.fill"
-        }
-        let tint: Color = switch item.0 {
-        case "Solar": .orange
-        case "Speicher": HG.positive
-        case "Haus": HG.accent
-        default: item.1.value < 0 ? HG.positive : .secondary
-        }
-        return HGCard {
-            VStack(alignment: .leading, spacing: HG.s8) {
-                Label(item.0, systemImage: icon).font(HG.caption).foregroundStyle(tint)
-                Text(format(item.1)).font(.system(size: 22, weight: .bold).monospacedDigit())
-                if item.0 == "Netz" {
-                    Text(item.1.value < 0 ? "Einspeisung" : "Bezug").font(HG.caption).foregroundStyle(.secondary)
+        let all: [(key: String, label: String, icon: String)] = [
+            ("pv_power", "Solar", "sun.max"), ("house_power", "Haus", "house"), ("battery_soc", "Speicher", "battery.75percent"), ("grid_power", "Netz", "bolt"),
+        ]
+        let solarOn = (energy["pv_power"]?.value ?? 0) > 20
+        let leadKey = solarOn ? "pv_power" : "house_power"
+        let lead = all.first { $0.key == leadKey && energy[$0.key] != nil } ?? all.first { energy[$0.key] != nil }
+        let rest = all.filter { $0.key != lead?.key && energy[$0.key] != nil }
+        return HGCard(padding: 0) {
+            if let lead, let f = energy[lead.key] {
+                VStack(alignment: .leading, spacing: HG.s4) {
+                    Label(lead.key == "pv_power" ? "Solar liefert gerade" : "Das Haus braucht gerade", systemImage: lead.icon)
+                        .font(HG.caption).foregroundStyle(.secondary)
+                    Text(format(f)).font(HG.number)
+                }
+                .padding(HG.s16)
+            }
+            if !rest.isEmpty {
+                Divider()
+                HStack(spacing: 0) {
+                    ForEach(Array(rest.enumerated()), id: \.offset) { i, item in
+                        let f = energy[item.key]!
+                        let feeding = item.key == "grid_power" && f.value < 0
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label(item.key == "grid_power" ? (feeding ? "Einspeisung" : "Netzbezug") : item.label, systemImage: item.icon)
+                                .font(HG.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(format(item.key == "grid_power" ? Overview.Figure(value: abs(f.value), unit: f.unit) : f))
+                                .font(HG.title.monospacedDigit())
+                                .foregroundStyle(feeding ? HG.positive : .primary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, HG.s16).padding(.vertical, HG.s12)
+                        if i < rest.count - 1 { Divider().frame(height: 32) }
+                    }
                 }
             }
         }
