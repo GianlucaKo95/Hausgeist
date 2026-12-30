@@ -153,3 +153,22 @@ test("Selbsttest: zweimal kaputt → Meldung in HA, danach Entwarnung", async ()
   assert.ok(calls.some((c) => c[1] === "dismiss" && c[2] === "hausgeist_ha"), "Entwarnung");
   assert.equal(st.results().find((r) => r.key === "planer").ok, true);
 });
+
+test("Einstellungen: ungültiger Eintrag verwirft nicht alles, Speichern erhält Rohdaten und sichert", async () => {
+  const { readAppSettings } = await import("../dist/core/config.js");
+  const { SettingsStore } = await import("../dist/core/settings.js");
+  const { writeFileSync, readFileSync, existsSync } = await import("node:fs");
+  const dir = mkdtempSync(join(tmpdir(), "set-"));
+  writeFileSync(join(dir, "settings.json"), JSON.stringify({ fints_product_id: "ABC123", departure_buffer_min: 999, mail_triage: true }));
+  const s = readAppSettings(dir);
+  assert.equal(s.fints_product_id, "ABC123");
+  assert.equal(s.mail_triage, true);
+  assert.equal(s.departure_buffer_min, undefined);
+  const cfg = { dataDir: dir };
+  await new SettingsStore(cfg).update({ weekly_offers: true });
+  const after = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
+  assert.equal(after.fints_product_id, "ABC123");
+  assert.equal(after.departure_buffer_min, 999, "ungültiger Eintrag bleibt in der Datei");
+  assert.equal(after.weekly_offers, true);
+  assert.ok(existsSync(join(dir, "settings.json.bak")));
+});

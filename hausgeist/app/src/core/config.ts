@@ -223,11 +223,39 @@ export function settingsPath(dataDir: string): string {
   return `${dataDir.replace(/\/$/, "")}/settings.json`;
 }
 
-export function readAppSettings(dataDir: string): AppSettings {
+/** Rohinhalt von settings.json (ohne Prüfung) – Grundlage fürs Speichern, damit nie etwas verloren geht. */
+export function readRawSettings(dataDir: string): Record<string, unknown> {
   const p = settingsPath(dataDir);
-  if (!existsSync(p)) return {};
-  const parsed = AppSettings.safeParse(JSON.parse(readFileSync(p, "utf8")));
-  return parsed.success ? parsed.data : {};
+  for (const f of [p, `${p}.bak`]) {
+    if (!existsSync(f)) continue;
+    try {
+      const raw = JSON.parse(readFileSync(f, "utf8"));
+      if (raw && typeof raw === "object") return raw as Record<string, unknown>;
+    } catch (e) {
+      console.error(`[einstellungen] ${f} nicht lesbar: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+  return {};
+}
+
+/**
+ * In der App gepflegte Einstellungen lesen. Ist ein einzelner Eintrag ungültig (z. B. nach einer Schema-Änderung),
+ * wird nur dieser übersprungen und gemeldet – nie mehr alles verworfen.
+ */
+export function readAppSettings(dataDir: string): AppSettings {
+  const raw = readRawSettings(dataDir);
+  const whole = AppSettings.safeParse(raw);
+  if (whole.success) return whole.data;
+  const out: Record<string, unknown> = {};
+  const shape = AppSettings.shape as Record<string, z.ZodTypeAny>;
+  for (const [k, v] of Object.entries(raw)) {
+    const field = shape[k];
+    if (!field) continue;
+    const r = field.safeParse(v);
+    if (r.success) out[k] = r.data;
+    else console.error(`[einstellungen] Eintrag „${k}“ ungültig, wird übersprungen (bleibt in der Datei erhalten): ${r.error.issues[0]?.message ?? ""}`);
+  }
+  return out as AppSettings;
 }
 
 /**
