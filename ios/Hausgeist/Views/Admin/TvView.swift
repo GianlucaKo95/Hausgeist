@@ -49,6 +49,7 @@ struct TvView: View {
 
     var body: some View {
         Form {
+            AgentHeaderSection("tv", "Ich steuere die Fernseher und finde, was ihr sehen wollt")
             ErrorBanner(text: error)
             Section {
                 if tvs.isEmpty {

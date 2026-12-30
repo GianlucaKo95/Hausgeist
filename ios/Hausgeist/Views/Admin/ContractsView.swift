@@ -116,6 +116,7 @@ struct ContractsView: View {
 
     var body: some View {
         List {
+            AgentHeaderSection("finance", "Ich ordne Abbuchungen den Verträgen zu und erinnere rechtzeitig an Kündigungsfristen")
             ErrorBanner(text: error)
             if let d = data {
                 let loans = d.contracts.filter(\.isLoan)

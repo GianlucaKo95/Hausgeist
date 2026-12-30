@@ -23,6 +23,7 @@ struct SystemStatusView: View {
 
     var body: some View {
         List {
+            AgentHeaderSection("it", "Ich prüfe alle 15 Minuten, ob alles läuft, und melde mich, wenn nicht")
             if let s = status {
                 Section {
                     LabeledContent("Version", value: s.version)

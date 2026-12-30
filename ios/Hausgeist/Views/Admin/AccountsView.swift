@@ -40,6 +40,7 @@ struct AccountsView: View {
 
     var body: some View {
         List {
+            AgentHeaderSection("finance", "Ich rufe Umsätze ab, gleiche Rechnungen ab und überweise nur mit deiner Freigabe")
             ErrorBanner(text: error)
             Section {
                 ForEach(accounts) { a in

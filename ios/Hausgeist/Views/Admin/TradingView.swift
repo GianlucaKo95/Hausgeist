@@ -13,6 +13,7 @@ struct TradingView: View {
 
     var body: some View {
         Form {
+            AgentHeaderSection("finance", "Ich führe das Spielgeld-Depot nach der Strategie, die du vorgibst")
             ErrorBanner(text: error)
             if !supported {
                 Text("Bitte das Add-on auf Version 0.21.0 aktualisieren.").foregroundStyle(.secondary)

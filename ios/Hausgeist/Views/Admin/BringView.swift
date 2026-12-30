@@ -19,6 +19,7 @@ struct BringView: View {
 
     var body: some View {
         List {
+            AgentHeaderSection("shopping", "Ich führe die Einkaufsliste und vergleiche Preise, bevor ich etwas vorschlage")
             ErrorBanner(text: error)
             if !supported {
                 Text("Bitte das Add-on auf Version 0.14.0 aktualisieren.").foregroundStyle(.secondary)

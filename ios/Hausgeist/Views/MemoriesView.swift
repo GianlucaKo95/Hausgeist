@@ -10,6 +10,7 @@ struct MemoriesView: View {
 
     var body: some View {
         List {
+            AgentHeaderSection("koordinator", "Das merke ich mir über dich – du kannst alles löschen")
             if let error { Text(error).foregroundStyle(.red) }
             if loaded && items.isEmpty && error == nil {
                 ContentUnavailableView("Noch nichts gemerkt", systemImage: "brain",

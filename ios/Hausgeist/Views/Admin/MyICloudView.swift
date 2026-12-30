@@ -17,6 +17,7 @@ struct MyICloudView: View {
 
     var body: some View {
         Form {
+            AgentHeaderSection("family", "Deine eigenen Kalender sehe nur ich, und nur für dich")
             ErrorBanner(text: error)
             Section {
                 TextField("Apple-ID (E-Mail)", text: $user)

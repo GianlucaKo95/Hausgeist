@@ -9,6 +9,7 @@ struct PeopleView: View {
 
     var body: some View {
         List {
+            AgentHeaderSection("family", "Wer zum Haushalt gehört und was jeder darf")
             ErrorBanner(text: error)
             Section {
                 ForEach(people) { p in

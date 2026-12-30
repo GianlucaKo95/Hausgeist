@@ -17,54 +17,49 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    // Profil: wer ist angemeldet
-                    HStack(spacing: HG.s12) {
-                        let name = me?.name ?? auth.session?.email ?? "—"
-                        Text(String(name.prefix(1)).uppercased())
-                            .font(.system(size: 20, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .frame(width: 48, height: 48)
-                            .background(HGColor.night.gradient, in: Circle())
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(name).font(HG.title)
-                            if let role = me?.role { Text(roleName(role)).font(HG.caption).foregroundStyle(.secondary) }
+                    // Profil: wer ist angemeldet und wo – Tippen öffnet die Server-Adresse
+                    NavigationLink {
+                        Form { serverSection }
+                            .hgCanvas()
+                            .navigationTitle("Server")
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        HStack(spacing: HG.s12) {
+                            let name = me?.name ?? auth.session?.email ?? "—"
+                            Text(String(name.prefix(1)).uppercased())
+                                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .frame(width: 48, height: 48)
+                                .background(HGColor.night, in: Circle())
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(name).font(HG.title)
+                                Text([me.map { roleName($0.role) }, AppConfig.serverURL?.host()].compactMap { $0 }.joined(separator: " · "))
+                                    .font(HG.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
                         }
+                        .padding(.vertical, HG.s4)
                     }
-                    .padding(.vertical, HG.s4)
-                    if let host = AppConfig.serverURL?.host() {
-                        NavigationLink {
-                            Form { serverSection }
-                                .navigationTitle("Server")
-                                .navigationBarTitleDisplayMode(.inline)
-                        } label: {
-                            LabeledContent("Server", value: host)
-                        }
-                    }
+                    .disabled(AppConfig.serverURL == nil)
                 }
                 if AppConfig.serverURL == nil { serverSection }
                 AdminSection(me: me)
                 Section {
                     NavigationLink { MemoriesView() } label: {
-                        HGIconLabel(title: "Was der Hausgeist über mich weiß", symbol: "brain", color: Persona.harvey.color)
-                    }
-                    if me?.role != "child" {
-                        NavigationLink { ShopLoginsView() } label: {
-                            HGIconLabel(title: "Zugänge für Websites", symbol: "key.fill", color: Persona.key("shopping").color)
-                        }
+                        HGIconLabel(title: "Was der Hausgeist über mich weiß", symbol: "brain")
                     }
                     Toggle(isOn: $shareLocation) {
-                        HGIconLabel(title: "Standort für Erinnerungen", symbol: "location.fill", color: Persona.key("family").color)
+                        HGIconLabel(title: "Standort für Erinnerungen", symbol: "location")
                     }
                     .onChange(of: shareLocation) {
                         if shareLocation { LocationService.shared.start() } else { LocationService.shared.stop() }
                     }
                     Toggle(isOn: $speakReplies) {
-                        HGIconLabel(title: "Antworten im Chat vorlesen", symbol: "speaker.wave.2.fill", color: .gray)
+                        HGIconLabel(title: "Antworten im Chat vorlesen", symbol: "speaker.wave.2")
                     }
                 } header: {
                     Text("Für mich")
                 } footer: {
-                    Text("Den Standort braucht der Hausgeist für Erinnerungen beim Verlassen oder Ankommen und für „Jetzt losfahren“. Bitte „Immer“ erlauben. Gespeichert wird nur der letzte Standort, auf dem Pi. Im Sprachchat liest er immer vor, mit Siri: „Hey Siri, frag Hausgeist“.")
+                    Text("Standort für „Jetzt losfahren“ und Erinnerungen beim Ankommen – bitte „Immer“ erlauben, gespeichert wird nur der letzte, auf dem Pi")
                 }
                 Section {
                     Button("Abmelden", role: .destructive) {

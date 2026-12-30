@@ -45,6 +45,7 @@ struct MailboxesView: View {
 
     var body: some View {
         List {
+            AgentHeaderSection("communication", "Ich lese neue Mails sofort, sortiere sie ein und melde mich nur, wenn du etwas tun musst")
             ErrorBanner(text: error)
             if boxes.isEmpty && error == nil {
                 ContentUnavailableView("Noch keine Postfächer", systemImage: "envelope",

@@ -679,6 +679,22 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       }
     }
 
+    // Kurzer Stand je Bereich für die Einstellungen („2 verbunden“, „3 Konten · 9 Verträge“ …) – nur Zahlen
+    if (route === "settings-summary" && method === "GET") {
+      requireAdult(user);
+      const admin = user.role === "admin";
+      const safe = async <T>(p: Promise<T>, fallback: T): Promise<T> => p.catch(() => fallback);
+      const { data: meta } = await db().from("mailboxes").select("name, owner_id");
+      const owners = new Map((meta ?? []).map((x) => [x.name as string, x.owner_id as string | null]));
+      const mailboxes = config.mailboxes.filter((mb) => admin || owners.get(mb.name) === user.id).length;
+      const accounts = d.banking ? (await safe(d.banking.accounts(), [])).filter((a) => !a.holder_id || a.holder_id === user.id).length : 0;
+      const contracts = admin ? (await db().from("contracts").select("id", { count: "exact", head: true })).count ?? 0 : null;
+      const calendars = d.calendar ? (await safe(d.calendar.apple.calendars(admin ? undefined : user.id), [])).length : 0;
+      const people = admin ? (await safe(listUsers(), [])).length : null;
+      const problems = (d.selfTest?.results() ?? []).filter((c) => !c.ok).length;
+      json(res, 200, { mailboxes, accounts, contracts, calendars, people, problems });
+      return true;
+    }
     if (route === "status" && method === "GET") {
       requireAdult(user);
       const day = 48 * 3_600_000;

@@ -20,6 +20,7 @@ struct CalendarsAdminView: View {
 
     var body: some View {
         Form {
+            AgentHeaderSection("family", "Ich lese die Kalender, erinnere rechtzeitig und sage, wann ihr losfahren müsst")
             ErrorBanner(text: error)
             if let info { Section { Label(info, systemImage: "checkmark.circle").foregroundStyle(.green) } }
 

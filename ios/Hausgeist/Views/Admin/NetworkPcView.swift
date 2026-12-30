@@ -25,6 +25,7 @@ struct NetworkPcView: View {
 
     var body: some View {
         Form {
+            AgentHeaderSection("it", "Ich halte Netzwerk, FRITZ!Box und PC am Laufen")
             ErrorBanner(text: error)
             if !supported {
                 Text("Bitte das Add-on auf Version 0.17.0 aktualisieren.").foregroundStyle(.secondary)

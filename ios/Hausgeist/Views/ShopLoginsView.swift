@@ -12,6 +12,7 @@ struct ShopLoginsView: View {
 
     var body: some View {
         List {
+            AgentHeaderSection("shopping", "Mit diesen Zugängen bestelle, buche und kündige ich selbst – Passwörter sehe ich nie")
             Section {
                 if logins.isEmpty {
                     Text("Noch keine Zugänge hinterlegt").foregroundStyle(.secondary)

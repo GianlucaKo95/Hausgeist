@@ -33,6 +33,7 @@ struct SmartHomeView: View {
 
     var body: some View {
         Form {
+            AgentHeaderSection("household", "Ich behalte Energie, Heizung und Geräte im Blick")
             ErrorBanner(text: error)
             if let info { Section { Label(info, systemImage: "checkmark.circle").foregroundStyle(.green) } }
 

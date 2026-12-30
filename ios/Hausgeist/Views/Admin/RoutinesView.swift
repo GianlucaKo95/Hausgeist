@@ -25,6 +25,7 @@ struct RoutinesView: View {
 
     var body: some View {
         Form {
+            AgentHeaderSection("koordinator", "Ich plane den Tag, schicke das Briefing und lege Dokumente ab")
             ErrorBanner(text: error)
             if let info { Section { Label(info, systemImage: "checkmark.circle").foregroundStyle(.green) } }
 
