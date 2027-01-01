@@ -60,6 +60,31 @@ export class IntakeAgent {
     return (await listUsers()).find((u) => u.id === data.owner_id) ?? null;
   }
 
+  /** Belege, die wegen eines vorübergehenden Problems (KI-Guthaben, Überlastung, Netz) liegen geblieben sind */
+  private readonly retries = new Map<string, { mail: IncomingMail; pdf: IncomingMail["pdfs"][number]; first: number }>();
+  private retryTimer?: NodeJS.Timeout;
+
+  /** Vorübergehender Fehler → alle 15 Min. erneut (bis 3 Tage). Gibt zurück, ob ein neuer Versuch geplant ist. */
+  private scheduleRetry(mail: IncomingMail, pdf: IncomingMail["pdfs"][number], e: unknown): boolean {
+    const msg = e instanceof Error ? e.message : String(e);
+    const key = `${mail.messageId}|${pdf.filename}`;
+    const prev = this.retries.get(key);
+    if (!/credit balance|overloaded|rate.?limit|\b(429|5\d\d)\b|ECONN|ETIMEDOUT|socket|timeout|fetch failed/i.test(msg)
+      || (prev && Date.now() - prev.first > 3 * 86_400_000)) { this.retries.delete(key); return false; }
+    this.retries.set(key, { mail, pdf, first: prev?.first ?? Date.now() });
+    if (!this.retryTimer) {
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = undefined;
+        const due = [...this.retries.values()];
+        void (async () => { for (const r of due) await this.handleMail({ ...r.mail, pdfs: [r.pdf], invites: [] }).catch(() => undefined); })();
+      }, 15 * 60_000);
+    }
+    return true;
+  }
+
+  /** Für den Selbsttest: wie viele Belege auf einen neuen Versuch warten */
+  pendingRetries(): number { return this.retries.size; }
+
   async handleMail(mail: IncomingMail): Promise<void> {
     if (!mail.pdfs.length && !mail.invites.length) return;
     const owner = await this.mailboxOwner(mail.mailbox);
@@ -69,9 +94,11 @@ export class IntakeAgent {
           source: mail.mailbox, messageId: mail.messageId, from: mail.from, subject: mail.subject,
           text: mail.text, filename: pdf.filename, data: pdf.content, mime: "application/pdf", owner,
         });
+        this.retries.delete(`${mail.messageId}|${pdf.filename}`);
       } catch (e) {
         log.error(`${pdf.filename} aus ${mail.mailbox} fehlgeschlagen`, e);
-        await audit({ agent: "intake", action: "classify", level: 0, result: "error", detail: { file: pdf.filename, error: String(e) } });
+        const again = this.scheduleRetry(mail, pdf, e);
+        await audit({ agent: "intake", action: "classify", level: 0, result: again ? "retry" : "error", detail: { file: pdf.filename, error: String(e) } });
       }
     }
     for (const ics of mail.invites) {

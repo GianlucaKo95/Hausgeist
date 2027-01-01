@@ -347,6 +347,10 @@ function statusSegment(version: number, aref: string): unknown {
     const codes = [...response.returnValues().keys()];
     log.info(`Freigabe-Status (Prozess ${mode}): ${codes.join(", ") || "–"}${response.success ? "" : ` – ${response.errors.join("; ").slice(0, 200)}`}`);
     // Bank kennt die Statusabfrage „S“ nicht (Atruvia/apoBank: 9110 „Unbekannter Aufbau“) → klassisch mit Prozess 2 nachfragen
+    // Bank bricht die wartende Freigabe ab (DKB: 9800 „Dialog abgebrochen“ + 9951 nach ca. 5 Min.) → nicht mit Prozess 2 weiterstochern
+    if (codes.includes("9800") || codes.includes("9951")) {
+      throw new fints.DecoupledTanError(`timed out – Bank hat die wartende Freigabe beendet (${codes.join(", ")})`, (this as unknown as { getStatus(): never }).getStatus());
+    }
     if (mode === "S" && !response.success && codes.some((c) => c === "9110" || c === "9050")) {
       this._mode = "2";
       return pending(response);
@@ -505,7 +509,9 @@ function explain(e: unknown): string {
   if (e instanceof fints.AuthenticationError) return "Die Bank hat die Anmeldung abgelehnt (Produkt-ID oder Zugang prüfen).";
   if (e instanceof fints.DecoupledTanError) {
     const detail = e.message.replace(/^Server error:\s*/, "");
-    if (/timed out|Maximum status requests/i.test(detail)) return "Die Freigabe in der Banking-App kam nicht rechtzeitig (10 Minuten).";
+    if (/timed out|Maximum status requests/i.test(detail)) return /Bank hat die wartende/.test(detail)
+      ? "Die Freigabe in der Banking-App wurde nicht rechtzeitig bestätigt – die Bank hat nach einigen Minuten abgebrochen. Bitte erneut aktualisieren und die Anfrage in der Banking-App gleich bestätigen."
+      : "Die Freigabe in der Banking-App kam nicht rechtzeitig (10 Minuten).";
     if (/cancel/i.test(detail)) return "Die Freigabe wurde abgebrochen.";
     return `Die Bank hat die Freigabe-Abfrage nicht angenommen: ${detail}`;
   }
