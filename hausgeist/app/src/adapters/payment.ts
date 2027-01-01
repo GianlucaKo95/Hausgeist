@@ -100,7 +100,7 @@ export function normalizeStatements(iban: string, statements: Fints.Statement[])
       const name = (d?.name ?? "").replace(/\s+/g, " ").trim();
       // isCredit (C/RC) zählt – „isExpense“ von mt940-js ist fast immer true, auch bei Gutschriften
       const cents = Math.round(t.amount * 100) * (t.isCredit ? 1 : -1);
-      const date = String(t.entryDate || t.valueDate).slice(0, 10);
+      const date = bookingDate(t.entryDate, t.valueDate);
       const base = `${iban}|${date}|${cents}|${name}|${purpose.slice(0, 80)}`;
       const n = (seen.get(base) ?? 0) + 1; // gleiche Buchung zweimal am Tag → eigene IDs
       seen.set(base, n);
@@ -112,6 +112,22 @@ export function normalizeStatements(iban: string, statements: Fints.Statement[])
     }
   }
   return out;
+}
+
+/**
+ * Buchungsdatum. MT940 liefert das Buchungsdatum ohne Jahr, mt940-js nimmt das Jahr der Wertstellung –
+ * am Jahreswechsel (Buchung 31.12., Wertstellung 01.01.) wird daraus der 31.12. des Folgejahres. Korrigieren.
+ */
+export function bookingDate(entry: string | undefined, value: string | undefined): string {
+  const v = String(value ?? "").slice(0, 10);
+  const e = String(entry ?? "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(e)) return v;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return e;
+  const diff = (Date.parse(`${e}T00:00:00Z`) - Date.parse(`${v}T00:00:00Z`)) / 86_400_000;
+  const y = Number(e.slice(0, 4));
+  if (diff > 180) return `${y - 1}${e.slice(4)}`;
+  if (diff < -180) return `${y + 1}${e.slice(4)}`;
+  return e;
 }
 
 function hashId(s: string): string {

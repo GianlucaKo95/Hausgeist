@@ -172,3 +172,11 @@ test("Einstellungen: ungültiger Eintrag verwirft nicht alles, Speichern erhält
   assert.equal(after.weekly_offers, true);
   assert.ok(existsSync(join(dir, "settings.json.bak")));
 });
+
+test("Buchungsdatum am Jahreswechsel", async () => {
+  const { bookingDate } = await import("../dist/adapters/payment.js");
+  assert.equal(bookingDate("2027-12-31", "2027-01-01"), "2026-12-31");
+  assert.equal(bookingDate("2026-01-02", "2026-12-31"), "2027-01-02");
+  assert.equal(bookingDate("2026-05-03", "2026-05-04"), "2026-05-03");
+  assert.equal(bookingDate("", "2026-05-04"), "2026-05-04");
+});

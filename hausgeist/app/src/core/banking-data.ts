@@ -38,6 +38,9 @@ export class BankingData {
     try {
       const s = JSON.parse(readFileSync(this.file, "utf8")) as Partial<Store>;
       this.store = { version: 2, accounts: s.accounts ?? {}, reconciled: s.reconciled ?? {} };
+      // Jahreswechsel-Fehler früherer Versionen: Buchungen mehr als 30 Tage in der Zukunft verwerfen (kommen korrigiert neu)
+      const limit = new Date(Date.now() + 30 * DAY).toISOString().slice(0, 10);
+      for (const a of Object.values(this.store.accounts)) a.transactions = a.transactions.filter((t) => t.date <= limit);
       // Alte Daten mit falschen Vorzeichen verwerfen – der nächste Abruf holt die 90 Tage neu
       if ((s.version ?? 1) < 2) { this.store.accounts = {}; this.save(); }
     } catch {
@@ -55,9 +58,12 @@ export class BankingData {
   /** Ab wann neu abrufen: beim ersten Mal 90 Tage (so weit geht es meist ohne Freigabe), sonst ab der letzten Buchung − 7 Tage. */
   fetchFrom(accountId: string): Date {
     const s = this.store.accounts[accountId];
-    const last = s?.transactions.map((t) => t.date).sort().pop();
+    const today = new Date().toISOString().slice(0, 10);
+    // Buchungen „in der Zukunft“ (Jahreswechsel-Fehler, Vormerkungen) nie als Startpunkt – sonst Von > Bis (9010)
+    const last = s?.transactions.map((t) => t.date).filter((d) => d <= today).sort().pop();
     if (!last) return new Date(Date.now() - 89 * DAY);
-    return new Date(Math.max(Date.parse(`${last}T00:00:00Z`) - 7 * DAY, Date.now() - 89 * DAY));
+    const from = Math.max(Date.parse(`${last}T00:00:00Z`) - 7 * DAY, Date.now() - 89 * DAY);
+    return new Date(Math.min(from, Date.now() - DAY));
   }
 
   /** Neue Buchungen einfügen (Dubletten nach ID), Stand merken. Gibt die neuen Buchungen zurück. */
