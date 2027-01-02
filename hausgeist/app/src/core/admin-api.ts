@@ -43,6 +43,7 @@ export interface AdminDeps {
   bring: BringClient;
   banking?: BankSync;
   selfTest?: import("./self-test.js").SelfTest;
+  spending?: import("./spending.js").Spending;
   calendar?: CalendarHub;
   json: Json;
   readBody: ReadBody;
@@ -755,6 +756,42 @@ export async function handleAdmin(req: IncomingMessage, res: ServerResponse, pat
       const s = d.banking.data.get(id);
       const from = isoDay(new Date(Date.now() - days * 86_400_000));
       json(res, 200, { transactions: (s?.transactions ?? []).filter((t) => t.date >= from).reverse().slice(0, 500) });
+      return true;
+    }
+    // Ausgaben eines Monats mit Kategorie je Buchung – zum selbst Einordnen
+    if (route === "bank/spending" && method === "GET") {
+      requireAdult(user);
+      if (!d.banking || !d.spending) throw new HttpError(404, "Nicht verfügbar");
+      const q = new URL(req.url ?? "", "http://x").searchParams;
+      const month = /^\d{4}-\d{2}$/.test(q.get("month") ?? "") ? q.get("month")! : isoDay(new Date()).slice(0, 7);
+      const accs = (await d.banking.accounts()).filter((a) => !a.holder_id || a.holder_id === user.id);
+      const snaps = d.banking.data.all().filter((s) => accs.some((a) => a.id === s.account_id));
+      const own = new Set(snaps.map((s) => s.iban.replace(/\s+/g, "").toUpperCase()));
+      const out = snaps.flatMap((s) => s.transactions
+        .filter((t) => t.amount_cents < 0 && t.date.startsWith(month) && !(t.iban && own.has(t.iban.replace(/\s+/g, "").toUpperCase())))
+        .map((t) => ({ t, account: accs.find((a) => a.id === s.account_id)?.label ?? "" })));
+      await d.spending.learn(out.map((x) => x.t)).catch(() => 0);
+      const months = [...new Set(snaps.flatMap((s) => s.transactions.map((t) => t.date.slice(0, 7))))].sort().reverse().slice(0, 14);
+      json(res, 200, {
+        month, months, categories: d.spending.categories(),
+        transactions: out.sort((a, b) => b.t.date.localeCompare(a.t.date)).map(({ t, account }) => {
+          const e = d.spending!.explain(t);
+          return { ...t, account, category: e.category ?? "Sonstiges", source: e.source };
+        }),
+        summary: d.spending.month(snaps, month).map((r) => ({ category: r.category, cents: r.cents, count: r.count })),
+      });
+      return true;
+    }
+    if (route === "bank/spending/category" && method === "PUT") {
+      requireAdult(user);
+      if (!d.banking || !d.spending) throw new HttpError(404, "Nicht verfügbar");
+      const body = z.object({ tx_id: z.string().min(4), category: z.string().min(1).max(40).nullable(), scope: z.enum(["one", "similar"]).default("one") }).parse(await d.readBody(req));
+      const accs = (await d.banking.accounts()).filter((a) => !a.holder_id || a.holder_id === user.id);
+      const tx = d.banking.data.all().filter((s) => accs.some((a) => a.id === s.account_id)).flatMap((s) => s.transactions).find((t) => t.id === body.tx_id);
+      if (!tx) throw new HttpError(404, "Buchung nicht gefunden");
+      if (body.category === null) d.spending.clearTx(tx.id); else d.spending.setTx(tx, body.category, body.scope);
+      await audit({ agent: "admin", action: "spending_category", level: 1, user_id: user.id, result: body.category ?? "zurückgesetzt", detail: { scope: body.scope } });
+      json(res, 200, { ok: true, categories: d.spending.categories() });
       return true;
     }
     if (route === "bank/refresh" && method === "POST") {

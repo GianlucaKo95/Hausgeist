@@ -270,7 +270,7 @@ async function main() {
   });
   // Selbsttest: meldet sich, wenn etwas still ausfällt (Push, Datenbank, HA, Planer, Banken, Speicher)
   const selfTest = new SelfTest(config.dataDir, ha, { apns: apns.enabled ? apns : undefined, banking, schedulerTick: () => routines.lastTick });
-  startServer(config, master, finance, actions, ha, settings, fints, { fritz, pc, positions, bring, tv, calendar, proactive, banking, vault: shopVault, selfTest });
+  startServer(config, master, finance, actions, ha, settings, fints, { fritz, pc, positions, bring, tv, calendar, proactive, banking, vault: shopVault, selfTest, spending });
   routines.start();
   selfTest.start();
 

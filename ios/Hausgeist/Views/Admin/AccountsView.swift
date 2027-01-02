@@ -105,6 +105,11 @@ struct AccountsView: View {
             if let overview, !overview.recurring.isEmpty {
                 Section {
                     NavigationLink {
+                        SpendingView()
+                    } label: {
+                        Text("Ausgaben nach Kategorien")
+                    }
+                    NavigationLink {
                         RecurringPaymentsView(items: overview.recurring)
                     } label: {
                         LabeledContent("Regelmäßige Zahlungen", value: "\(overview.recurring.count)")

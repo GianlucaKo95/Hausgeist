@@ -115,6 +115,27 @@ struct BankOverview: Decodable {
     let recurring: [Recurring]
 }
 
+/// Ausgaben eines Monats mit Kategorie je Buchung.
+struct SpendingMonth: Decodable {
+    struct Tx: Decodable, Identifiable, Hashable {
+        let id: String
+        let date: String
+        let amount_cents: Int
+        let name: String
+        let purpose: String
+        let account: String
+        let category: String
+        /// du · gelernt · regel · ki
+        let source: String?
+    }
+    struct Row: Decodable, Hashable { let category: String; let cents: Int; let count: Int }
+    let month: String
+    let months: [String]
+    let categories: [String]
+    let transactions: [Tx]
+    let summary: [Row]
+}
+
 struct BankTx: Decodable, Identifiable, Hashable {
     let id: String
     let date: String
@@ -493,6 +514,17 @@ extension APIClient {
     func bankOverview() async throws -> BankOverview {
         if AppConfig.isDemo { return BankOverview(enabled: true, accounts: [], upcoming: [], recurring: []) }
         return try await request("api/admin/bank/overview")
+    }
+
+    func spending(month: String?) async throws -> SpendingMonth {
+        let q = month.map { "?month=\($0)" } ?? ""
+        return try await request("api/admin/bank/spending\(q)")
+    }
+
+    /// Buchung selbst einordnen; similar = auch alle Buchungen desselben Händlers. nil setzt zurück.
+    func setSpendingCategory(tx: String, category: String?, similar: Bool) async throws {
+        struct Body: Encodable { let tx_id: String; let category: String?; let scope: String }
+        let _: OK = try await request("api/admin/bank/spending/category", method: "PUT", body: Body(tx_id: tx, category: category, scope: similar ? "similar" : "one"))
     }
 
     func bankTransactions(account: String, days: Int = 90) async throws -> [BankTx] {

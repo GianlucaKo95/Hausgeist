@@ -180,3 +180,26 @@ test("Buchungsdatum am Jahreswechsel", async () => {
   assert.equal(bookingDate("2026-05-03", "2026-05-04"), "2026-05-03");
   assert.equal(bookingDate("", "2026-05-04"), "2026-05-04");
 });
+
+test("Ausgaben: selbst einordnen, lernen, Zahlungsdienstleister nach Händler, Nicht mitzählen", async () => {
+  const { Spending, merchantKey } = await import("../dist/core/spending.js");
+  const dir = mkdtempSync(join(tmpdir(), "sp-"));
+  const sp = new Spending(dir);
+  const tx = (id, name, purpose, cents, date = "2026-12-10") => ({ id, date, amount_cents: cents, name, iban: "", purpose, debit_order: false });
+  const a = tx("a", "Adyen N.V.", "ROSSMANN 1234 DUISBURG Kartenzahlung", -1999);
+  const b = tx("b", "Adyen N.V.", "Zalando SE Bestellung 998", -5999);
+  assert.equal(merchantKey(a), "via:rossmann duisburg");
+  sp.setTx(a, "Drogerie", "similar");
+  assert.equal(sp.explain(tx("c", "Adyen N.V.", "ROSSMANN 777 DUISBURG", -500)).category, "Drogerie");
+  assert.notEqual(sp.explain(b).category, "Drogerie", "anderer Händler über Adyen nicht mitgezogen");
+  sp.setTx(b, "Kleidung Nelio", "one");
+  assert.equal(sp.explain(b).source, "du");
+  assert.ok(sp.categories().includes("Kleidung Nelio"));
+  const w = tx("w", "Annika Kohni", "Haushaltsgeld", -50000);
+  sp.setTx(w, "Nicht mitzählen", "similar");
+  const rows = sp.month([{ account_id: "x", iban: "DE1", label: "", holder_id: null, transactions: [a, b, w, tx("d", "Annika Kohni", "Urlaub", -20000)] }], "2026-12");
+  assert.ok(!rows.some((r) => r.category === "Nicht mitzählen"));
+  assert.equal(rows.reduce((s, r) => s + r.cents, 0), 1999 + 5999);
+  const again = new Spending(dir);
+  assert.equal(again.explain(tx("e", "Annika Kohni", "Tanken", -3000)).category, "Nicht mitzählen");
+});

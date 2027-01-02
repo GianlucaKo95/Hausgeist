@@ -2,7 +2,7 @@ import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { formatEuro } from "../core/checks.js";
 import { TAX_CATEGORIES, type TaxCategory } from "../core/tax-folder.js";
-import { SPEND_CATEGORIES, type SpendCategory } from "../core/spending.js";
+import { SPEND_CATEGORIES } from "../core/spending.js";
 import type { BookingKind } from "../core/trips.js";
 import { isoDay } from "../core/time.js";
 import { ok, safe, type ToolContext } from "./context.js";
@@ -126,8 +126,8 @@ export function householdExtraTools(ctx: ToolContext) {
         auffaellig: out.map((o) => ({ kategorie: o.category, summe: formatEuro(o.cents), schnitt_vormonate: formatEuro(o.avg_cents) })),
       });
     })),
-    tool("spending_category", "Kategorie eines Gegenübers korrigieren (gilt künftig immer).", {
-      counterparty: z.string().min(2), category: z.enum(SPEND_CATEGORIES as unknown as [SpendCategory, ...SpendCategory[]]),
+    tool("spending_category", `Kategorie eines Gegenübers oder Händlers korrigieren (gilt künftig immer, auch eigene Kategorien). Standard: ${SPEND_CATEGORIES.join(", ")}; „Nicht mitzählen“ nimmt Buchungen aus der Auswertung (z. B. Geld an den Partner).`, {
+      counterparty: z.string().min(2).describe("Gegenüber; bei Zahlungsdienstleistern den Händler mit „via:“, z. B. „via:rossmann“"), category: z.string().min(2).max(40),
     }, safe(async (a) => ok({ angepasst: need(ctx.spending, "Ausgabenüberblick").setCategory(a.counterparty, a.category) }))),
   ];
 }
